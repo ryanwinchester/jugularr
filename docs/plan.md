@@ -14,7 +14,7 @@ How the app is built and works is in [ARCHITECTURE.md](../ARCHITECTURE.md).
 | 4. TV | Single episodes, season packs and newly aired episodes work | Done with the same stand-ins; not yet with the real ones |
 | 5. Web UI | You can search, request, see status, retry and pick a release by hand | Done with the same stand-ins |
 | 6. Migration | The Sonarr and Radarr libraries are imported and nothing downloads twice | Done with real Radarr and Sonarr and a stand-in TMDB; not yet with your libraries |
-| 7. Releases | A version tag makes GitHub build, test and publish programs for each platform | Built and tested on all three platforms; nothing published yet |
+| 7. Releases | A version tag makes GitHub build, test and publish programs for each platform | Done: 0.1.0 was published on 2026-12-27 |
 
 The app uses its own SABnzbd category, so it can run beside the current stack until step 6.
 
@@ -38,7 +38,7 @@ Put off on 2026-12-27; development goes on with stand-ins. Until these are done,
 
 `.github/workflows/release.yml` runs only when a version tag such as `v0.1.0` is pushed. It checks, builds and packs the program for Linux x86-64, Linux arm64 and macOS arm64. Each is tried before it is packed: it has to give its version, reach TMDB over HTTPS and serve its web page. Then it publishes them with a `SHA256SUMS.txt`. Ordinary pushes only run the checks, on Linux and macOS (`ci.yml`).
 
-- [ ] Publish the first release. Until a tag is pushed, that last step hasn't run.
+- [x] Publish the first release: 0.1.0, on 2026-12-27
 - [x] A license: AGPL-3.0-only, chosen on 2026-12-27
 - [ ] Decide whether to publish a container image too, since jugularr is meant to run in Docker.
 
