@@ -107,6 +107,8 @@ That showed one fault, now fixed: SABnzbd reports a job as completed a moment be
 
 The same stand-ins, with the page used over HTTP and in a headless browser: every page in light, dark and at phone width, and the page keeping itself up to date during a download.
 
+After the redesign of 2026-12-27, which is dark only, the same was done again in headless Chromium: every page viewed, eleven widths from 320 to 2400 px measured for sideways scrolling, and a click through asking for a season, folding seasons and removing a movie. Posters came from the stand-in.
+
 Then the page was loaded and asked for things as fast as it would go, about 2,600 requests, while the app was killed at random moments. Everything arrived whole and no release was fetched twice. A few requests failed, which led to a fault: on a brand new database the page and the worker could both try to create the tables. After the fix, 196,000 loads over 40 new databases had no errors.
 
 With 1,000 shows of 40 episodes, the front page takes 50 ms.

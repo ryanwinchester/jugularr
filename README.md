@@ -67,4 +67,4 @@ Copyright (C) 2026 Ryan Winchester
 
 jugularr is free software under the [GNU Affero General Public License, version 3](LICENSE) (AGPL-3.0-only). It comes with no warranty. If you share a changed version, or let others use one over a network, you have to offer them its source too.
 
-The source is at <https://github.com/ryanwinchester/jugularr>. The released programs also hold code from [Blood](https://github.com/anomalyco/blood); its license and notices are in `blood-notices`.
+The source is at <https://github.com/ryanwinchester/jugularr>. The released programs also hold code from [Blood](https://github.com/anomalyco/blood); its license and notices are in `blood-notices`. The web page is set in [Figtree](https://github.com/erikdkennedy/figtree), under the [SIL Open Font License](docs/licenses/figtree.txt).

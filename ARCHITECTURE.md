@@ -15,7 +15,7 @@ core  <  clients  <  library  <  app
 | `src/core/` | What needs no other program: `Title`, the release-name parser, the ranking, and settings |
 | `src/clients/` | One file per service, and `api.blood`, which turns every failure into an error without keys |
 | `src/library/` | `store.blood`, the database, `files.blood`, the library on disk, and `numbering.blood`, which finds Sonarr's episodes among TMDB's |
-| `src/app/` | `pipeline.blood`, which moves items along, `refresh.blood`, which keeps up with TMDB, `migrate.blood`, which takes over from Radarr and Sonarr, the other commands, and the web page: `web.blood` (addresses), `pages.blood` (HTML) and `assets.blood` (style, script and icon) |
+| `src/app/` | `pipeline.blood`, which moves items along, `refresh.blood`, which keeps up with TMDB, `migrate.blood`, which takes over from Radarr and Sonarr, the other commands, and the web page: `web.blood` (addresses), `pages.blood` (HTML), `assets.blood` (style, script, icon and logo) and `figtree.blood` (the font) |
 
 `blood check` lets a layer use a later one, so `scripts/check` looks at the order itself. Tests sit beside what they test as `*_tests.blood`; they are a batch of their own, may use any layer, and share `src/fixtures.blood`.
 
@@ -54,6 +54,9 @@ Refused releases keep their reason, so they can still be picked by hand.
 ### The web page
 
 - Plain HTML made on the server. The script only keeps the page up to date; everything works without it.
+- It is dark only, and has a layout for phones and small tablets, up to 900 px wide. The script keeps seasons folded or unfolded as you left them.
+- Blood can't pack files into a program, so the font is Base64 text in `figtree.blood`.
+- `pkg/html` silently leaves out markup put inside an `<svg>`. Values in attributes are fine, so draw with one `<path>`. Inline `style` is blocked by the page's own policy.
 - **Only the worker talks to SABnzbd.** Picking a release saves a download, which the worker sends within seconds. If both sent, a release could go twice.
 - What keeps the worker from its work, such as SABnzbd being down or a refused key, is saved as *trouble* and shown on the page until it is over.
 - "Search again now" gives failed releases another chance. "Remove" forgets a title but leaves its files.

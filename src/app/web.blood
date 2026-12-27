@@ -21,6 +21,9 @@ pub layer Site(s: jugularr.settings.Settings): http.App needs { http.Client, std
         b.add(.Get, "/style.css", 10)?
         b.add(.Get, "/app.js", 11)?
         b.add(.Get, "/icon.svg", 12)?
+        b.add(.Get, "/wordmark.svg", 13)?
+        b.add(.Get, "/figtree.woff2", 14)?
+        b.add(.Get, "/figtree-ext.woff2", 15)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
@@ -47,15 +50,21 @@ priv fn answer(s: jugularr.settings.Settings, req: http.Request) -> http.Respons
         10 => file(jugularr.assets.STYLE, "text/css; charset=utf-8")
         11 => file(jugularr.assets.SCRIPT, "text/javascript; charset=utf-8")
         12 => file(jugularr.assets.ICON, "image/svg+xml")
-        _ => home(s)?
+        13 => file(jugularr.assets.WORDMARK, "image/svg+xml")
+        14 => font(jugularr.figtree.LATIN)?
+        15 => font(jugularr.figtree.LATIN_EXT)?
+        _ => home(s, field(query(req), "show"))?
     }
 }
 
-priv fn home(s: jugularr.settings.Settings) -> http.Response needs { std.sys.Clock, std.sys.Fs, std.sys.Random } fails { Halt } {
+priv fn home(s: jugularr.settings.Settings, only: str) -> http.Response needs { std.sys.Clock, std.sys.Fs, std.sys.Random } fails { Halt } {
     let db = open(s)?
     defer bsqlite.Database.close(move db)
-    let (titles, troubles) = need(try { (jugularr.store.overview(mut db)?, jugularr.store.troubles(mut db)?) }, 500)?
-    live("Your titles", jugularr.pages.home(titles, troubles, now()))
+    let (titles, downloads, troubles) = need(try {
+        (jugularr.store.overview(mut db)?, jugularr.store.open_downloads(mut db)?, jugularr.store.troubles(mut db)?)
+    }, 500)?
+    let kind: Option<jugularr.Title.Kind> = match only { "movies" => .Some(.Movie), "shows" => .Some(.Show), _ => .None }
+    live("Your titles", jugularr.pages.home(titles, downloads, troubles, kind, now()))
 }
 
 priv fn search(s: jugularr.settings.Settings, words: str) -> http.Response needs { http.Client, std.sys.Fs, std.sys.Random } fails { Halt } {
@@ -165,14 +174,17 @@ priv fn releases(s: jugularr.settings.Settings, id: i64, fields: Vec<(str, str)>
         .Season { number } => {
             // The answer for a season is mostly its single episodes.
             judged.retain({ j => !(j.refusal is .Some(.Episode)) })
-            jugularr.pages.Picking { title_id: id, what: "${a.title.name}, season $number", field: "season", value: number.to_i64(), wider: false }
+            jugularr.pages.Picking { title_id: id, title: a.title.name.clone(), what: "Season $number", field: "season", value: number.to_i64(), wider: false }
         }
         .Item { item } => jugularr.pages.Picking {
-            title_id: id, field: "item", value: item.id, wider: a.title.kind is .Show && !widely,
-            what: if a.title.kind is .Movie { a.title.name.clone() } else { "${a.title.name}, season ${item.season}, episode ${item.episode}" },
+            title_id: id, title: a.title.name.clone(), field: "item", value: item.id, wider: a.title.kind is .Show && !widely,
+            what: match a.title.kind {
+                .Movie => "Pick a release"
+                .Show => "Season ${item.season}, episode ${item.episode}${if item.name.is_empty() { "" } else { ": ${item.name}" }}"
+            },
         }
     }
-    shown(200, picking.what, "", jugularr.pages.releases(picking, judged, tried))
+    shown(200, "${picking.title}: ${picking.what}", "", jugularr.pages.releases(picking, judged, tried))
 }
 
 /// Claims what the release is for. The worker sends it on.
@@ -243,8 +255,14 @@ priv fn see(path: str) -> http.Response { http.Response.empty(303).with_header("
 
 priv fn file(text: str, kind: str) -> http.Response { http.Response.text(200, text.clone()).with_content_type(kind).with_header("Cache-Control", "no-cache") }
 
+/// Fonts never change, so browsers may keep them.
+priv fn font(text: str) -> http.Response fails { Halt } {
+    let bytes = need(try { std.enc.base64_decode_vec(text, .Standard)? }, 500)?
+    http.Response.bytes(200, bytes).with_content_type("font/woff2").with_header("Cache-Control", "max-age=31536000")
+}
+
 priv fn guarded(move reply: http.Response) -> http.Response {
-    reply.with_header("Content-Security-Policy", "default-src 'none'; img-src 'self' https://image.tmdb.org; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+    reply.with_header("Content-Security-Policy", "default-src 'none'; img-src 'self' https://image.tmdb.org; style-src 'self'; font-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
         .with_header("Referrer-Policy", "same-origin")
         .with_header("X-Content-Type-Options", "nosniff")
 }

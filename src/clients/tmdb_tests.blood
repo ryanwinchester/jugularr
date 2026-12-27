@@ -54,13 +54,18 @@ test "a movie with almost nothing known" {
 test "a show and its episodes" {
     provide { http.Client.Stub(.empty()) } {
         http.ClientStubCtrl.on_get("/3/tv/5908", 200, r#"{"id": 5908, "name": "Man with a Camera", "original_name": "Man with a Camera", "original_language": "en",
-            "first_air_date": "1958-10-10", "seasons": [{"season_number": 0}, {"season_number": 1}, {"season_number": 2}],
+            "first_air_date": "1958-10-10", "seasons": [{"season_number": 0, "air_date": null, "episode_count": 3}, {"season_number": 1, "air_date": "1958-10-10", "episode_count": 15}, {"season_number": 2}],
             "external_ids": {"tvdb_id": 77424, "imdb_id": "tt0051293"}, "alternative_titles": {"results": []}}"#)
         http.ClientStubCtrl.on_get("/3/tv/5908/season/2", 200, r#"{"episodes": [
             {"episode_number": 1, "name": "The Killer", "air_date": "1959-10-19", "runtime": 25},
             {"episode_number": 2, "name": null, "air_date": null, "runtime": null}]}"#)
         let show = jugularr.tmdb.show(jugularr.fixtures.settings(), 5908)?
-        assert show.tvdb_id == .Some(77424) && show.seasons == [0, 1, 2] && show.year == .Some(1958)
+        assert show.tvdb_id == .Some(77424) && show.year == .Some(1958)
+        assert show.seasons == [
+            jugularr.tmdb.Show.Season { number: 0, year: .None, episodes: 3 }
+            jugularr.tmdb.Show.Season { number: 1, year: .Some(1958), episodes: 15 }
+            jugularr.tmdb.Show.Season { number: 2, year: .None, episodes: 0 }
+        ]
         let episodes = jugularr.tmdb.episodes(jugularr.fixtures.settings(), 5908, 2)?
         assert episodes[0].name == "The Killer" && episodes[0].airs_on.is_some()
         assert episodes[1] == jugularr.tmdb.Episode { season: 2, number: 2, name: "", airs_on: .None, minutes: 0 }

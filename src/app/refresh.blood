@@ -32,7 +32,8 @@ pub fn fetch_movie(s: jugularr.settings.Settings, tmdb_id: u64) -> Details needs
 pub fn fetch_show(s: jugularr.settings.Settings, tmdb_id: u64, wanted: jugularr.store.Seasons) -> Details needs { http.Client } fails { jugularr.api.Error } {
     let show = jugularr.tmdb.show(s, tmdb_id)?
     let seasons: Vec<Listing> = []
-    for n in show.seasons {
+    let known = [season.number for season in show.seasons]
+    for n in known {
         if !(wanted.all && n > 0) && !wanted.numbers.contains(n) { continue }
         seasons.push(Listing { season: n, episodes: jugularr.tmdb.episodes(s, tmdb_id, n)? })
     }
@@ -42,7 +43,7 @@ pub fn fetch_show(s: jugularr.settings.Settings, tmdb_id: u64, wanted: jugularr.
             aliases: show.aliases.clone(), year: show.year, language: show.language.clone(), poster: show.poster.clone(),
         },
         seasons,
-        known: show.seasons.clone(),
+        known,
     }
 }
 

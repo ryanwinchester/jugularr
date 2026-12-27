@@ -40,8 +40,16 @@ pub struct Show {
     pub year: Option<u64>,
     pub language: str,
     pub poster: Option<str>,
-    /// Season numbers. Season 0 holds the specials.
-    pub seasons: Vec<u64>,
+    pub seasons: Vec<Show.Season>,
+}
+
+@derive(Eq, std.Show, Copy)
+pub struct Show.Season {
+    /// 0 holds the specials.
+    pub number: u64,
+    pub year: Option<u64>,
+    /// How many episodes are known so far.
+    pub episodes: u64,
 }
 
 @derive(Eq, std.Show)
@@ -112,7 +120,7 @@ pub fn show(s: jugularr.settings.Settings, id: u64) -> Show needs { http.Client 
         year: year_of(r.first_air_date ?? ""),
         language: r.original_language ?? "",
         poster: r.poster_path.clone(),
-        seasons: [season.season_number for season in r.seasons],
+        seasons: [Show.Season { number: n.season_number, year: year_of(n.air_date ?? ""), episodes: n.episode_count ?? 0 } for n in r.seasons],
     }
 }
 
@@ -231,7 +239,7 @@ priv struct ShowReply {
     alternative_titles: ShowAliases,
 }
 
-@derive(std.Json, Copy) priv struct SeasonSummary { season_number: u64 }
+@derive(std.Json) priv struct SeasonSummary { season_number: u64, air_date: Option<str>, episode_count: Option<u64> }
 @derive(std.Json, Copy) priv struct ExternalIds { tvdb_id: Option<u64> }
 @derive(std.Json) priv struct FindReply { tv_results: Vec<FoundShow> }
 @derive(std.Json, Copy) priv struct FoundShow { id: u64 }

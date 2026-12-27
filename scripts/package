@@ -23,6 +23,9 @@ rm -rf dist
 mkdir -p "dist/$name"
 blood build jugularr.main -o "dist/$name/jugularr"
 cp README.md LICENSE .env.example "dist/$name/"
+# The font in it has a license of its own.
+mkdir -p "dist/$name/docs"
+cp -R docs/licenses "dist/$name/docs/"
 # The program holds code from Blood, whose license and notices have to come along.
 blood=$(dirname "$(readlink -f "$(command -v blood)")")
 mkdir "dist/$name/blood-notices"

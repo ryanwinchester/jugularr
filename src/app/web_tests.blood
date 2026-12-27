@@ -6,7 +6,7 @@ namespace jugularr.web
 priv const WINGS: str = r#"{"id": 28966, "imdb_id": "tt0018578", "title": "Wings", "original_title": "Wings", "original_language": "en",
     "release_date": "1927-08-12", "runtime": 155, "poster_path": "/d.jpg", "release_dates": {"results": []}, "alternative_titles": {"titles": []}}"#
 priv const CAMERA: str = r#"{"id": 5908, "name": "Man with a Camera", "original_language": "en", "first_air_date": "1958-10-10",
-    "seasons": [{"season_number": 0}, {"season_number": 1}], "external_ids": {"tvdb_id": 77424}, "alternative_titles": {"results": []}}"#
+    "seasons": [{"season_number": 0}, {"season_number": 1, "air_date": "1958-10-10", "episode_count": 2}], "external_ids": {"tvdb_id": 77424}, "alternative_titles": {"results": []}}"#
 priv const SEASON: str = r#"{"episodes": [{"episode_number": 1, "name": "One", "air_date": null, "runtime": 50}, {"episode_number": 2, "name": "Two", "air_date": "1958-10-17", "runtime": 50}]}"#
 // Named by someone who would like to run a script here.
 priv const HOSTILE: str = "Man.with.a.Camera.S01E07.<script>alert(1)</script>.1080p.WEB.H264-X"
@@ -64,6 +64,46 @@ test "a release is picked by hand, once, and left for the worker to send" {
         let open = jugularr.store.open_downloads(mut db)?
         assert open.len() == 1 && open[0].by_hand && open[0].job_id.is_none()
         assert [i.state for i in jugularr.store.title_items(mut db, 1)?] == [.Waiting, .Grabbed]
+    }
+}
+
+test "what is coming in is on the front page, and movies and shows can be seen apart" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, std.sys.MemFs, http.Client.Stub(.empty()), Site(jugularr.fixtures.settings()) } {
+        services()
+        assert post("/request/movie/28966", "").status == 303
+        let alone = get("/").body_text()?
+        assert !alone.contains("Coming in") && !alone.contains("?show=movies")
+
+        let choose = get("/show/5908").body_text()?
+        assert choose.contains("1958") && choose.contains("2 episodes") && choose.contains("Specials")
+        assert post("/request/show/5908", "season=1").status == 303
+        let db = jugularr.store.open("jugularr.db")?
+        defer bsqlite.Database.close(move db)
+        let items = jugularr.store.title_items(mut db, 2)?
+        let download = jugularr.store.start_download(mut db, 2, [items[0].id], "abc123", HOSTILE, 0, true)?
+        jugularr.store.set_percent(mut db, download, 40)?
+
+        let all = get("/").body_text()?
+        assert all.contains("Coming in") && all.contains("40%") && all.contains("cx='40%'") && all.contains("<path d='M0 36H20C")
+        assert all.contains("&lt;script&gt;alert(1)") && !all.contains("<script>alert")
+        let movies = get("/?show=movies").body_text()?
+        assert movies.contains("/title/1'") && movies.contains("<strong>Wings</strong>")
+        let shows = get("/?show=shows").body_text()?
+        assert shows.contains("0 of 2") && !shows.contains("<strong>Wings</strong>")
+        assert get("/?show=x").body_text()?.contains("<strong>Wings</strong>")
+    }
+}
+
+test "the logo and the font come from here" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, std.sys.MemFs, http.Client.Stub(.empty()), Site(jugularr.fixtures.settings()) } {
+        for path in ["/figtree.woff2", "/figtree-ext.woff2"] {
+            let font = get(path)
+            assert font.status == 200 && font.content_type() == .Some("font/woff2")
+            assert font.body.len() > 4 && font.body[0..4] == b"wOF2"
+        }
+        let logo = get("/wordmark.svg")
+        assert logo.status == 200 && logo.body_text()?.contains("<svg")
+        assert (get("/").header("content-security-policy") ?? "").contains("font-src 'self'")
     }
 }
 
