@@ -1,0 +1,188 @@
+namespace jugularr.pipeline
+
+// The same for shows, on a season of four episodes that has aired.
+
+priv const PACK: str = "Man.with.a.Camera.S02.1080p.WEB.H264-GRP"
+priv const PACK_AT: str = "/downloads/complete/pack"
+priv const SEASON_AT: str = "/media/shows/Man with a Camera (1958) [tmdbid-5908]/Season 02"
+
+priv fn episode_name(n: u64) -> str { "Man.with.a.Camera.S02E0$n.1080p.WEB.H264-GRP" }
+
+/// A database that wants the season, and a disk with an empty library.
+priv fn wanting_season() -> bsqlite.Database needs { std.sys.Fs } fails { bsqlite.Error, std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/media/shows")?
+    let db = bsqlite.Database.open_memory_rw()?
+    errdefer bsqlite.Database.close(move db)
+    jugularr.store.prepare(mut db)?
+    let id = jugularr.store.save_title(mut db, jugularr.Title {
+        kind: .Show, tmdb_id: 5908, imdb_id: .None, tvdb_id: .Some(77424), name: "Man with a Camera",
+        aliases: [], year: .Some(1958), language: "en",
+    })?
+    for n in 1..=4 {
+        let _ = jugularr.store.save_item(mut db, id, 2, n, "Episode $n", 45, .Some(std.time.parse_date("2025-01-17") ?? fail .Mismatch))?
+    }
+    let _ = jugularr.store.release(mut db, std.time.parse_date("2025-06-01") ?? fail .Mismatch)?
+    db
+}
+
+/// NZBGeek's answers, by season and by episode. SABnzbd takes everything.
+priv fn nzbgeek(packs: [str], singles: [(u64, str)]) needs { http.ClientStubCtrl } {
+    http.ClientStubCtrl.on(.Get, .Target { target: "/api?t=tvsearch&tvdbid=77424&season=2&limit=100&apikey=geek-secret" }, 200, sized_feed(packs, 8_000_000_000))
+    for n in 1..=4 {
+        let names = [s.1.clone() for s in singles if s.0 == n]
+        http.ClientStubCtrl.on(.Get, .Target { target: "/api?t=tvsearch&tvdbid=77424&season=2&ep=$n&limit=100&apikey=geek-secret" }, 200, sized_feed(names, 2_000_000_000))
+    }
+    http.ClientStubCtrl.on(.Get, .Any, 200, "{\"status\": true, \"nzo_ids\": [\"job-1\"]}")
+}
+
+priv fn sized_feed(names: [str], size: u64) -> str { feed(names).replace("8000000000", "$size") }
+
+/// Each episode's state and whether SABnzbd has it, as `HGWW`.
+priv fn states(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let out = ""
+    for i in jugularr.store.season(mut db, 1, 2)? {
+        out.push(match i.state { .Have => "H", .Grabbed => "G", .Wanted => "W", .Waiting => "-" })
+    }
+    out
+}
+
+priv fn grabbed(mut db: bsqlite.Database) -> Vec<str> needs { std.sys.Fs } fails { bsqlite.Error } {
+    [d.name.clone() for d in jugularr.store.open_downloads(mut db)?]
+}
+
+priv fn completed(name: str, path: str) -> str {
+    "{\"nzo_id\": \"job-1\", \"name\": \"$name\", \"status\": \"Completed\", \"storage\": \"$path\", \"fail_message\": \"\"}"
+}
+
+priv fn library() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names = [e.name.clone() for e in std.sys.Fs.list(SEASON_AT)?]
+    names.sort()
+    names
+}
+
+test "a finished season is taken as one pack" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let db = wanting_season()?
+        defer bsqlite.Database.close(move db)
+        provide { http.Client.Stub(.empty()) } {
+            nzbgeek([episode_name(1), PACK], [(1, episode_name(1))])
+            let _ = search(mut db, jugularr.fixtures.settings(), jugularr.rank.Profile.default(), 1000)?
+        }
+        assert grabbed(mut db)? == [PACK]
+        assert states(mut db)? == "GGGG"
+    }
+}
+
+test "without a pack, episodes are found one by one" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let db = wanting_season()?
+        defer bsqlite.Database.close(move db)
+        let joined = "Man.with.a.Camera.S02E03E04.1080p.WEB.H264-GRP"
+        provide { http.Client.Stub(.empty()) } {
+            nzbgeek([], [(1, episode_name(1)), (3, joined.clone()), (4, joined.clone())])
+            let _ = search(mut db, jugularr.fixtures.settings(), jugularr.rank.Profile.default(), 1000)?
+        }
+        // One download for both of the last two, and the second is searched for again later.
+        assert grabbed(mut db)? == [episode_name(1), joined]
+        assert states(mut db)? == "GWGG"
+        assert jugularr.store.due(mut db, 1001)?.is_empty()
+    }
+}
+
+test "a season still airing, or mostly there, is not taken as a pack" {
+    for case in ["airing", "mostly there"] {
+        provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+            let db = wanting_season()?
+            defer bsqlite.Database.close(move db)
+            if case == "airing" {
+                let _ = jugularr.store.save_item(mut db, 1, 2, 5, "Finale", 45, .Some(std.time.parse_date("2025-07-01")?))?
+            } else {
+                let ids = [i.id for i in jugularr.store.due(mut db, 1000)?]
+                let had = jugularr.store.start_download(mut db, 1, [ids[0], ids[1], ids[3]], "old", "old", 10)?
+                jugularr.store.finish_download(mut db, had, [(ids[0], "/1"), (ids[1], "/2"), (ids[3], "/4")])?
+            }
+            provide { http.Client.Stub(.empty()) } {
+                nzbgeek([PACK], [(3, episode_name(3))])
+                let _ = search(mut db, jugularr.fixtures.settings(), jugularr.rank.Profile.default(), 1000)?
+            }
+            assert grabbed(mut db)? == [episode_name(3)]
+        }
+    }
+}
+
+test "a pack is filed by episode, wherever it was stopped, and what it lacks is wanted again" {
+    // How many of the three videos were already moved when the app died, and whether the next one was
+    // announced to the database.
+    for moved in 0..=3 {
+        for planned in [false, true] {
+            provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+                let db = wanting_season()?
+                defer bsqlite.Database.close(move db)
+                let ids = [i.id for i in jugularr.store.due(mut db, 1000)?]
+                let id = jugularr.store.start_download(mut db, 1, ids, "pack", PACK, 1000)?
+                jugularr.store.set_job(mut db, id, "job-1")?
+                std.sys.Fs.make_dir_all("$PACK_AT/Sample")?
+                std.sys.Fs.make_dir_all("$PACK_AT/${episode_name(3)}")?
+                std.sys.Fs.make_dir_all(SEASON_AT)?
+                std.sys.write_text("$PACK_AT/Sample/man.with.a.camera.s02e01.sample.mkv", "s")?
+                let from = ["$PACK_AT/man.with.a.camera.s02e01.mkv", "$PACK_AT/man.with.a.camera.s02e02.mkv", "$PACK_AT/${episode_name(3)}/9f8e7d.mkv"]
+                for i in 0..3 {
+                    let to = "$SEASON_AT/Man with a Camera (1958) S02E0${i + 1}.mkv"
+                    std.sys.write_text(if i < moved { to } else { from[i] }, "episode ${i + 1}")?
+                    if i < moved || i == moved && planned { jugularr.store.set_moving(mut db, id, ids[i], from[i], to)? }
+                }
+                provide { http.Client.Stub(.empty()) } {
+                    sabnzbd("", completed(PACK, PACK_AT))
+                    settle(mut db, jugularr.fixtures.settings(), 1010)?
+                }
+                assert states(mut db)? == "HHHW"
+                assert library()? == ["Man with a Camera (1958) S02E01.mkv", "Man with a Camera (1958) S02E02.mkv", "Man with a Camera (1958) S02E03.mkv"]
+                for i in 1..=3 { assert std.sys.Fs.read_text("$SEASON_AT/Man with a Camera (1958) S02E0$i.mkv")? == "episode $i" }
+            }
+        }
+    }
+}
+
+test "a file with two episodes is one file for both" {
+    // Stopped nowhere, and between the move and the record of it.
+    for stopped in [false, true] {
+        provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+            let db = wanting_season()?
+            defer bsqlite.Database.close(move db)
+            let ids = [i.id for i in jugularr.store.due(mut db, 1000)?]
+            let id = jugularr.store.start_download(mut db, 1, [ids[2], ids[3]], "two", "Man.with.a.Camera.S02E03E04.1080p.WEB.H264-GRP", 1000)?
+            jugularr.store.set_job(mut db, id, "job-1")?
+            let from = "$PACK_AT/man.with.a.camera.s02e03e04.mkv"
+            let to = "$SEASON_AT/Man with a Camera (1958) S02E03-E04.mkv"
+            std.sys.Fs.make_dir_all(PACK_AT)?
+            std.sys.Fs.make_dir_all(SEASON_AT)?
+            std.sys.write_text(if stopped { to } else { from }, "both")?
+            if stopped { for i in 2..=3 { jugularr.store.set_moving(mut db, id, ids[i], from, to)? } }
+            provide { http.Client.Stub(.empty()) } {
+                sabnzbd("", completed("x", PACK_AT))
+                settle(mut db, jugularr.fixtures.settings(), 1010)?
+            }
+            assert states(mut db)? == "WWHH"
+            assert library()? == ["Man with a Camera (1958) S02E03-E04.mkv"]
+        }
+    }
+}
+
+test "a scrambled name is fine for a single episode, another episode's isn't" {
+    for (file, state) in [("9f8e7d.mkv", "HWWW"), ("man.with.a.camera.s02e04.mkv", "WWWW")] {
+        provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+            let db = wanting_season()?
+            defer bsqlite.Database.close(move db)
+            let first = jugularr.store.due(mut db, 1000)?[0].id
+            let id = jugularr.store.start_download(mut db, 1, [first], "one", episode_name(1), 1000)?
+            jugularr.store.set_job(mut db, id, "job-1")?
+            std.sys.Fs.make_dir_all(PACK_AT)?
+            std.sys.write_text("$PACK_AT/$file", "video")?
+            provide { http.Client.Stub(.empty()) } {
+                sabnzbd("", completed(episode_name(1), PACK_AT))
+                settle(mut db, jugularr.fixtures.settings(), 1010)?
+            }
+            assert states(mut db)? == state
+        }
+    }
+}

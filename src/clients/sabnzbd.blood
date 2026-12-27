@@ -60,7 +60,8 @@ pub fn jobs(s: jugularr.settings.Settings) -> Vec<Job> needs { http.Client } fai
     }
     for slot in history.history.slots {
         let state = match slot.status {
-            "Completed" => Job.State.Completed { path: slot.storage.clone() }
+            // It says so a moment before it says where.
+            "Completed" if !slot.storage.is_empty() => Job.State.Completed { path: slot.storage.clone() }
             "Failed" => Job.State.Failed { reason: before_url(slot.fail_message) }
             _ => Job.State.Active { percent: 100 }
         }

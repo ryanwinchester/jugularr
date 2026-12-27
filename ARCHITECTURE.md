@@ -1,6 +1,6 @@
 # Architecture
 
-One program. `jugularr run` loops: it settles open downloads, searches for what is due, and sleeps. The other commands read or add to the same SQLite database.
+One program. `jugularr run` loops: it settles open downloads, looks up titles whose turn it is on TMDB, searches for what is due, and sleeps. The other commands read or add to the same SQLite database.
 
 ## Layers
 
@@ -15,25 +15,30 @@ core  <  clients  <  library  <  app
 | `src/core/` | What needs no other program: `Title`, the release-name parser, the ranking, and settings |
 | `src/clients/` | One file per service, and `api.blood`, which turns every failure into an error without keys |
 | `src/library/` | `store.blood`, the database, and `files.blood`, the library on disk |
-| `src/app/` | `pipeline.blood`, which moves items along, and the commands |
+| `src/app/` | `pipeline.blood`, which moves items along, `refresh.blood`, which keeps up with TMDB, and the commands |
 
 `blood check` lets a layer use a later one, so `scripts/check` looks at the order itself. Tests sit beside what they test as `*_tests.blood`; they are a batch of their own, may use any layer, and share `src/fixtures.blood`.
 
 ## How it works
 
-Movies and episodes are both *items* and share one pipeline. Only movies go through it so far; what is said about shows is the design for step 4 of the [plan](docs/plan.md).
+Movies and episodes are both *items* and share one pipeline.
 
 ```
 waiting for release → wanted → grabbed → downloading → importing → in library
 ```
 
-1. **Request.** Search TMDB and pick a movie, or a show and its seasons.
+1. **Request.** Search TMDB and pick a movie, or a show and its seasons. A show asked for in full gets its later seasons too, but never the specials unless they are named. Shows, and movies that aren't out, are looked up again every day.
 2. **Search.** Ask NZBGeek for each wanted item, with growing delays between tries to save API calls. Movies are searched by `imdbid`, episodes by `tvdbid`, `season` and `ep`.
 3. **Choose.** Parse the release names, refuse bad matches, and rank the rest.
 4. **Download.** Send the best release to SABnzbd. If it fails, never try that release again and take the next one.
 5. **Import.** Move the file to its place in the library, then tell Jellyfin.
 
-A season pack is one download that covers many items. Any episodes missing from it go back to *wanted*.
+### Seasons and episodes
+
+- A season is searched for as a pack first if all of it has aired and we lack at least half. Otherwise, or if there is no pack, each episode is searched for by itself. A pack is also considered once an episode has gone unfound three times.
+- One download can cover many items: a pack, or a file with two episodes. All are claimed together.
+- On import each video is matched to its episode by its name, or by its folder's. A scrambled name is accepted only when the download was for a single episode. What a pack lacks goes back to *wanted*.
+- An episode is searched for hourly until four days after its date, because dates give neither the hour nor the time zone. After that the wait doubles, up to a day.
 
 ### Choosing a release
 
@@ -51,6 +56,7 @@ Refused releases keep their reason, so they can still be picked by hand.
 ```
 Movies/Wings (1927) [tmdbid-28966]/Wings (1927) [tmdbid-28966].mkv
 Shows/Man with a Camera (1958) [tmdbid-5908]/Season 02/Man with a Camera (1958) S02E03.mkv
+Shows/Man with a Camera (1958) [tmdbid-5908]/Season 02/Man with a Camera (1958) S02E09-E10.mkv
 ```
 
 ## Rules the code keeps

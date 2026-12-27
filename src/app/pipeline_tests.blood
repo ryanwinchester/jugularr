@@ -59,9 +59,9 @@ priv fn claim(mut db: bsqlite.Database, now: i64) -> i64 needs { std.sys.Fs } fa
 }
 
 /// How the movie is doing, and how many files its folder has.
-priv fn outcome(mut db: bsqlite.Database) -> (str, u64) needs { std.sys.Fs } fails { bsqlite.Error } {
+priv fn outcome(mut db: bsqlite.Database) -> (jugularr.store.Item.State, u64) needs { std.sys.Fs } fails { bsqlite.Error } {
     let files = std.sys.Fs.list(std.path.parent(HOME) ?? "") ?? []
-    (jugularr.store.overview(mut db)?[0].state.clone(), files.len())
+    (jugularr.store.overview(mut db)?[0].items[0].0, files.len())
 }
 
 test "a movie goes from wanted to the library" {
@@ -83,7 +83,7 @@ test "a movie goes from wanted to the library" {
             settle(mut db, s, 1010)?
             settle(mut db, s, 1020)?
         }
-        assert outcome(mut db)? == ("have", 1)
+        assert outcome(mut db)? == (.Have, 1)
         assert std.sys.Fs.read_text(HOME)? == "the whole film"
     }
 }
@@ -137,7 +137,7 @@ test "stopped halfway through moving, at each point" {
                 http.ClientStubCtrl.on_post("/Library/Media/Updated", 204, "")
                 settle(mut db, jugularr.fixtures.settings(), 1010)?
             }
-            assert outcome(mut db)? == ("have", 1)
+            assert outcome(mut db)? == (.Have, 1)
             assert std.sys.Fs.read_text(HOME)? == "the whole film"
             assert !std.sys.Fs.exists("$FOLDER/abc123.mkv")?
         }
@@ -154,7 +154,7 @@ test "a failed release is not picked again" {
             sabnzbd("", "{\"nzo_id\": \"job-1\", \"name\": \"$NAME\", \"status\": \"Failed\", \"storage\": \"\", \"fail_message\": \"Aborted, cannot be completed\"}")
             settle(mut db, s, 1010)?
         }
-        assert outcome(mut db)?.0 == "wanted"
+        assert outcome(mut db)?.0 is .Wanted
         provide { http.Client.Stub(.empty()) } {
             http.ClientStubCtrl.on(.Get, .Target { target: "/api?t=movie&imdbid=0018578&limit=100&apikey=geek-secret" }, 200, feed([NAME]))
             let _ = search(mut db, s, jugularr.rank.Profile.default(), 1020)?
@@ -175,13 +175,13 @@ test "trouble that may pass leaves the download open" {
             http.ClientStubCtrl.on(.Get, .Any, 503, "")
             settle(mut db, s, 90_000)?
         }
-        assert outcome(mut db)?.0 == "grabbed"
+        assert outcome(mut db)?.0 is .Grabbed
         // The finished folder can't be seen from here.
         provide { http.Client.Stub(.empty()) } {
             sabnzbd("", done("job-1"))
             settle(mut db, s, 90_010)?
         }
-        assert outcome(mut db)?.0 == "grabbed"
+        assert outcome(mut db)?.0 is .Grabbed
     }
 }
 
@@ -198,11 +198,11 @@ test "jobs that were removed, never taken, or hold no video are given up on" {
                 http.ClientStubCtrl.on(.Get, .Any, 200, r#"{"status": false, "nzo_ids": []}"#)
                 if reason != "empty" {
                     settle(mut db, jugularr.fixtures.settings(), 1200)?
-                    assert outcome(mut db)?.0 == "grabbed"
+                    assert outcome(mut db)?.0 is .Grabbed
                 }
                 settle(mut db, jugularr.fixtures.settings(), 1400)?
             }
-            assert outcome(mut db)?.0 == "wanted"
+            assert outcome(mut db)?.0 is .Wanted
         }
     }
 }

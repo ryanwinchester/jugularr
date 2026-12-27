@@ -11,7 +11,22 @@ pub struct Item {
     pub episode: u64,
     pub name: str,
     pub minutes: u64,
+    /// When it can first be found: its air or home release date.
+    pub available_on: Option<std.time.Date>,
+    pub state: Item.State,
+    /// Searches that found nothing.
     pub searches: u64,
+}
+
+@derive(Eq, std.Show, Copy)
+pub enum Item.State {
+    /// Its date hasn't come, or isn't known.
+    Waiting,
+    Wanted,
+    /// In a download that is still open.
+    Grabbed,
+    /// In the library.
+    Have,
 }
 
 @derive(Eq, std.Show)
@@ -31,6 +46,9 @@ pub struct Download {
 @derive(Eq, std.Show)
 pub struct Part {
     pub item_id: i64,
+    /// Both 0 for a movie.
+    pub season: u64,
+    pub episode: u64,
     /// The file that is moving into the library and where to, saved before it moves.
     pub moving: Option<(str, str)>,
 }
@@ -40,7 +58,7 @@ pub struct Part {
 pub struct Taken {}
 
 // Each entry takes the schema one version further. Only ever add to the end.
-priv const MIGRATIONS: [str; 1] = ["""
+priv const MIGRATIONS: [str; 2] = ["""
     CREATE TABLE title (
         id INTEGER PRIMARY KEY,
         kind TEXT NOT NULL CHECK (kind IN ('movie', 'show')),
@@ -85,6 +103,14 @@ priv const MIGRATIONS: [str; 1] = ["""
         source TEXT,
         target TEXT,
         PRIMARY KEY (download_id, item_id)
+    ) STRICT;
+""", """
+    ALTER TABLE title ADD COLUMN all_seasons INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE title ADD COLUMN refresh_after INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE season (
+        title_id INTEGER NOT NULL REFERENCES title (id) ON DELETE CASCADE,
+        number INTEGER NOT NULL,
+        PRIMARY KEY (title_id, number)
     ) STRICT;
 """]
 
@@ -159,8 +185,13 @@ pub fn save_item(mut db: bsqlite.Database, title_id: i64, season: u64, episode: 
     int(saved, 0, 0)?
 }
 
-/// Starts looking for everything whose date has come. Returns how many that is.
+/// Starts looking for everything whose date has come, and stops for what was postponed. Returns how
+/// many are newly wanted.
 pub fn release(mut db: bsqlite.Database, today: std.time.Date) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec_params(
+        "UPDATE item SET state = 'waiting' WHERE state = 'wanted' AND available_on > ?",
+        [text_of(std.time.format_date(today))],
+    )?
     db.exec_params(
         "UPDATE item SET state = 'wanted' WHERE state = 'waiting' AND available_on <= ?",
         [text_of(std.time.format_date(today))],
@@ -169,27 +200,109 @@ pub fn release(mut db: bsqlite.Database, today: std.time.Date) -> i64 needs { st
 
 /// Items to search for now, longest overdue first. Times are seconds since 1970.
 pub fn due(mut db: bsqlite.Database, now: i64) -> Vec<Item> needs { std.sys.Fs } fails { bsqlite.Error } {
-    let rows = db.query_params("""
-        SELECT id, title_id, season, episode, name, minutes, searches FROM item
+    items(db.query_params("""
+        SELECT id, title_id, season, episode, name, minutes, available_on, state, searches FROM item
         WHERE state = 'wanted' AND search_after <= ? ORDER BY search_after, id
-    """, [bsqlite.OwnedVal.Int(now)])?
+    """, [bsqlite.OwnedVal.Int(now)])?)?
+}
+
+/// Every episode we know of in a season, in order.
+pub fn season(mut db: bsqlite.Database, title_id: i64, number: u64) -> Vec<Item> needs { std.sys.Fs } fails { bsqlite.Error } {
+    items(db.query_params("""
+        SELECT id, title_id, season, episode, name, minutes, available_on, state, searches FROM item
+        WHERE title_id = ? AND season = ? ORDER BY episode
+    """, [bsqlite.OwnedVal.Int(title_id), jugularr.store.number(number)])?)?
+}
+
+priv fn items(rows: bsqlite.RowSet) -> Vec<Item> fails { bsqlite.Error } {
     let items: Vec<Item> = []
     for i in 0..rows.len() {
+        let date: Option<std.time.Date> = if maybe_text(rows, i, 6) is .Some(d) {
+            .Some(std.time.parse_date(d) ?? fail bsqlite.Error.Corrupt)
+        } else { .None }
+        let state: Item.State = match text(rows, i, 7)? {
+            "waiting" => .Waiting
+            "wanted" => .Wanted
+            "grabbed" => .Grabbed
+            "have" => .Have
+            _ => fail .Corrupt
+        }
         items.push(Item {
             id: int(rows, i, 0)?, title_id: int(rows, i, 1)?, season: count(rows, i, 2)?, episode: count(rows, i, 3)?,
-            name: text(rows, i, 4)?, minutes: count(rows, i, 5)?, searches: count(rows, i, 6)?,
+            name: text(rows, i, 4)?, minutes: count(rows, i, 5)?, available_on: date, state, searches: count(rows, i, 8)?,
         })
     }
     items
 }
 
-/// Notes a search that found nothing. Each one doubles the wait for the next, from an hour to a day.
+/// How long something counts as new. Releases appear within hours of an episode, but its date says
+/// neither the hour nor the time zone.
+priv const NEW_DAYS: i64 = 4
+
+/// Notes a search that found nothing. Something new is tried again every hour. After that each search
+/// doubles the wait for the next, up to a day.
 pub fn put_off(mut db: bsqlite.Database, item: Item, now: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
-    let hours: i64 = match item.searches { 0 => 1, 1 => 2, 2 => 4, 3 => 8, 4 => 16, _ => 24 }
+    let is_new = item.available_on is .Some(d) && now / 86400 - std.time.days_from_civil(d) < NEW_DAYS
+    let hours: i64 = if is_new { 1 } else {
+        match item.searches { 0 => 1, 1 => 2, 2 => 4, 3 => 8, 4 => 16, _ => 24 }
+    }
     let _ = db.exec_params(
-        "UPDATE item SET searches = searches + 1, search_after = ? WHERE id = ?",
-        [bsqlite.OwnedVal.Int(now + hours * 3600), bsqlite.OwnedVal.Int(item.id)],
+        "UPDATE item SET searches = searches + ?, search_after = ? WHERE id = ?",
+        [bsqlite.OwnedVal.Int(if is_new { 0 } else { 1 }), bsqlite.OwnedVal.Int(now + hours * 3600), bsqlite.OwnedVal.Int(item.id)],
     )?
+}
+
+/// Which seasons of a show were asked for.
+@derive(Eq, std.Show)
+pub struct Seasons {
+    /// All but the specials, including those still to come.
+    pub all: bool,
+    pub numbers: Vec<u64>,
+}
+
+/// Asks for seasons of a show, on top of those asked for before.
+pub fn request_seasons(mut db: bsqlite.Database, title_id: i64, wanted: Seasons) needs { std.sys.Fs } fails { bsqlite.Error } {
+    db.transaction_immediate({ mut tx =>
+        if wanted.all {
+            let _ = tx.exec_params("UPDATE title SET all_seasons = 1 WHERE id = ?", [bsqlite.OwnedVal.Int(title_id)])?
+        }
+        for n in wanted.numbers {
+            let _ = tx.exec_params("INSERT OR IGNORE INTO season (title_id, number) VALUES (?, ?)", [bsqlite.OwnedVal.Int(title_id), number(n)])?
+        }
+    })?
+}
+
+pub fn requested_seasons(mut db: bsqlite.Database, title_id: i64) -> Seasons needs { std.sys.Fs } fails { bsqlite.Error } {
+    let all = db.query_params("SELECT all_seasons FROM title WHERE id = ?", [bsqlite.OwnedVal.Int(title_id)])?
+    let rows = db.query_params("SELECT number FROM season WHERE title_id = ? ORDER BY number", [bsqlite.OwnedVal.Int(title_id)])?
+    let numbers: Vec<u64> = []
+    for i in 0..rows.len() { numbers.push(count(rows, i, 0)?) }
+    Seasons { all: int(all, 0, 0)? == 1, numbers }
+}
+
+/// Drops episodes that TMDB no longer lists in a season, unless we have or are downloading them.
+pub fn forget_others(mut db: bsqlite.Database, title_id: i64, season: u64, listed: Vec<u64>) needs { std.sys.Fs } fails { bsqlite.Error } {
+    for item in jugularr.store.season(mut db, title_id, season)? {
+        if listed.contains(item.episode) || item.state is .Grabbed | .Have { continue }
+        let _ = db.exec_params("DELETE FROM item WHERE id = ? AND state IN ('waiting', 'wanted')", [bsqlite.OwnedVal.Int(item.id)])?
+    }
+}
+
+/// Titles whose details are due for another look: shows, for new episodes, and movies whose date
+/// hasn't come. Longest overdue first.
+pub fn stale(mut db: bsqlite.Database, now: i64, limit: u64) -> Vec<i64> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = db.query_params("""
+        SELECT id FROM title WHERE refresh_after <= ?
+        AND (kind = 'show' OR id IN (SELECT title_id FROM item WHERE state = 'waiting'))
+        ORDER BY refresh_after, id LIMIT ?
+    """, [bsqlite.OwnedVal.Int(now), number(limit)])?
+    let ids: Vec<i64> = []
+    for i in 0..rows.len() { ids.push(int(rows, i, 0)?) }
+    ids
+}
+
+pub fn set_refresh(mut db: bsqlite.Database, title_id: i64, after: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec_params("UPDATE title SET refresh_after = ? WHERE id = ?", [bsqlite.OwnedVal.Int(after), bsqlite.OwnedVal.Int(title_id)])?
 }
 
 /// Claims the items for a release, before SABnzbd is asked to download it. All of them or none.
@@ -243,7 +356,7 @@ pub fn knows_job(mut db: bsqlite.Database, job_id: str) -> bool needs { std.sys.
 
 pub fn parts(mut db: bsqlite.Database, download_id: i64) -> Vec<Part> needs { std.sys.Fs } fails { bsqlite.Error } {
     let rows = db.query_params(
-        "SELECT item_id, source, target FROM download_item WHERE download_id = ? ORDER BY item_id",
+        "SELECT d.item_id, d.source, d.target, i.season, i.episode FROM download_item d JOIN item i ON i.id = d.item_id WHERE d.download_id = ? ORDER BY i.season, i.episode",
         [bsqlite.OwnedVal.Int(download_id)],
     )?
     let parts: Vec<Part> = []
@@ -252,7 +365,7 @@ pub fn parts(mut db: bsqlite.Database, download_id: i64) -> Vec<Part> needs { st
             (.Some(source), .Some(target)) => .Some((source.clone(), target.clone())),
             _ => .None,
         }
-        parts.push(Part { item_id: int(rows, i, 0)?, moving })
+        parts.push(Part { item_id: int(rows, i, 0)?, season: count(rows, i, 3)?, episode: count(rows, i, 4)?, moving })
     }
     parts
 }
@@ -264,30 +377,47 @@ pub fn set_moving(mut db: bsqlite.Database, download_id: i64, item_id: i64, sour
     )?
 }
 
-/// One line of the overview: a title, how its items are doing, and why its last download failed.
+/// How a title is doing.
 pub struct Progress {
     pub title: jugularr.Title,
-    pub state: str,
-    pub items: u64,
+    /// How many of its items are in each state, leaving out states with none.
+    pub items: Vec<(Item.State, u64)>,
+    /// Why the last failed download of something still wanted failed.
     pub last_failure: Option<str>,
 }
 
 pub fn overview(mut db: bsqlite.Database) -> Vec<Progress> needs { std.sys.Fs } fails { bsqlite.Error } {
-    let rows = db.query("""
-        SELECT title_id, state, count(*) FROM item GROUP BY title_id, state ORDER BY title_id, state
-    """)?
+    let titles = db.query("SELECT id FROM title ORDER BY id")?
     let all: Vec<Progress> = []
-    for i in 0..rows.len() {
-        let id = int(rows, i, 0)?
-        let failed = db.query_params(
-            "SELECT reason FROM download WHERE title_id = ? AND state = 'failed' ORDER BY id DESC LIMIT 1",
-            [bsqlite.OwnedVal.Int(id)],
-        )?
+    for i in 0..titles.len() {
+        let id = int(titles, i, 0)?
+        let failed = db.query_params("""
+            SELECT d.reason FROM download d JOIN download_item di ON di.download_id = d.id JOIN item i ON i.id = di.item_id
+            WHERE d.title_id = ? AND d.state = 'failed' AND i.state = 'wanted' ORDER BY d.id DESC LIMIT 1
+        """, [bsqlite.OwnedVal.Int(id)])?
+        let counts = db.query_params("""
+            SELECT sum(state = 'have'), sum(state = 'grabbed'), sum(state = 'wanted'), sum(state = 'waiting') FROM item WHERE title_id = ?
+        """, [bsqlite.OwnedVal.Int(id)])?
+        let items: Vec<(Item.State, u64)> = []
+        let states: [Item.State; 4] = [.Have, .Grabbed, .Wanted, .Waiting]
+        for column in 0..4 {
+            // The sum over no items is null.
+            let n = maybe_count(counts, 0, column) ?? 0
+            if n > 0 { items.push((states[column], n)) }
+        }
         let found = title(mut db, id)?
         let .Some(t) = found else { continue }
-        all.push(Progress { title: t, state: text(rows, i, 1)?, items: count(rows, i, 2)?, last_failure: maybe_text(failed, 0, 0) })
+        all.push(Progress { title: t, items, last_failure: maybe_text(failed, 0, 0) })
     }
     all
+}
+
+/// How many downloads of an item have failed.
+pub fn failures(mut db: bsqlite.Database, item_id: i64) -> u64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = db.query_params("""
+        SELECT count(*) FROM download_item i JOIN download d ON d.id = i.download_id WHERE i.item_id = ? AND d.state = 'failed'
+    """, [bsqlite.OwnedVal.Int(item_id)])?
+    count(rows, 0, 0)?
 }
 
 /// Every release tried for a title, so that none is tried twice.

@@ -100,6 +100,16 @@ test "sizes have to suit the running time" {
     assert refuse(Candidate { size_bytes: std.u64.MAX, ..found(name, 1) }, pack, absurd, Profile.default()) == .Some(.TooSmall)
 }
 
+test "joined episodes are sized as such, and come after single ones" {
+    let one = episode(["Man with a Camera"], 1958, 2, 3)
+    let double = "Man.with.a.Camera.S02E03E04.1080p.WEB.H264-GRP"
+    assert refuse(found(double, 12_000), jugularr.release.parse(double), one, Profile.default()) == .None
+    let single = "Man.with.a.Camera.S02E03.1080p.WEBRip.H264-GRP"
+    assert refuse(found(single, 12_000), jugularr.release.parse(single), one, Profile.default()) == .Some(.TooLarge)
+    let ranked = rank([found(double, 5_000), found(single, 2_000)], one, Profile.default())
+    assert ranked[0].candidate.name == single
+}
+
 test "best first, then the refused with their reasons" {
     let names = [
         "Wings.1927.720p.BluRay.x264-GRP"

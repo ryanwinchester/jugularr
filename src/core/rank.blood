@@ -106,7 +106,7 @@ pub fn refuse(c: Candidate, r: jugularr.release.Release, wanted: Wanted, profile
     if r.range is .DolbyVision { return .Some(.DolbyVisionOnly) }
     if r.source is .Unknown { return .Some(.Source) }
     if !profile.resolutions.contains(r.resolution) { return .Some(.Resolution) }
-    refuse_size(c.size_bytes, r.resolution, wanted)
+    refuse_size(c.size_bytes, r, wanted)
 }
 
 /// Whether the release carries one of the titles, and if so whether its year is part of that title:
@@ -143,12 +143,12 @@ priv fn speaks(r: jugularr.release.Release, original: str, preferred: str) -> bo
 }
 
 /// Fakes are far too small for their running time, and mislabelled discs far too large.
-priv fn refuse_size(size_bytes: u64, resolution: jugularr.release.Resolution, wanted: Wanted) -> Option<Refusal> {
-    let count = match wanted.item { .Season { episodes, .. } => episodes, .Movie | .Episode { .. } => 1 }
+priv fn refuse_size(size_bytes: u64, r: jugularr.release.Release, wanted: Wanted) -> Option<Refusal> {
+    let count = match wanted.item { .Season { episodes, .. } => episodes, .Movie | .Episode { .. } => episode_count(r) }
     let minutes = std.u64.saturating_mul(wanted.minutes, count)
     if minutes == 0 { return .None }
     let rate = size_bytes / 1_000_000 / minutes
-    let (least, most): (u64, u64) = match resolution {
+    let (least, most): (u64, u64) = match r.resolution {
         .P2160 => (20, 400)
         .P1080 => (6, 160)
         .P720 => (3, 90)
@@ -157,14 +157,20 @@ priv fn refuse_size(size_bytes: u64, resolution: jugularr.release.Resolution, wa
     if rate < least { .Some(.TooSmall) } else if rate > most { .Some(.TooLarge) } else { .None }
 }
 
+/// How many episodes the name says are in the file; 1 for a movie.
+priv fn episode_count(r: jugularr.release.Release) -> u64 {
+    if r.numbering is .Episodes { first, last, .. } { std.u64.saturating_sub(last, first) + 1 } else { 1 }
+}
+
 /// Best first: resolution, then no dub beside the original audio, since players may start with the
-/// dub, then source, a corrected re-release, what others grabbed most, and last the larger file.
+/// dub, then an episode by itself before one joined to others, then source, a corrected re-release, what others grabbed most, and last the larger file.
 priv fn compare(a: Judged, b: Judged, profile: Profile) -> Ordering {
     let by_resolution = resolution_place(a, profile).cmp(resolution_place(b, profile))
     let by_dub = dub_place(a.release).cmp(dub_place(b.release))
+    let by_count = episode_count(a.release).cmp(episode_count(b.release))
     let by_source = source_place(a.release.source).cmp(source_place(b.release.source))
     let by_proper = proper_place(a.release).cmp(proper_place(b.release))
-    by_resolution.then(by_dub).then(by_source).then(by_proper)
+    by_resolution.then(by_dub).then(by_count).then(by_source).then(by_proper)
         .then(b.candidate.grabs.cmp(a.candidate.grabs))
         .then(b.candidate.size_bytes.cmp(a.candidate.size_bytes))
 }

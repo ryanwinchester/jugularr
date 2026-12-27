@@ -6,6 +6,7 @@ priv const QUEUE: str = r#"{"queue": {"version": "5.2.0", "paused": false, "noof
     {"index": 1, "nzo_id": "done-1", "filename": "Done.2021", "cat": "jugularr", "percentage": "100", "status": "Downloading"}]}}"#
 priv const HISTORY: str = r#"{"history": {"slots": [
     {"nzo_id": "done-1", "name": "Done.2021", "status": "Completed", "storage": "/downloads/complete/jugularr/Done.2021", "fail_message": ""},
+    {"nzo_id": "placeless-1", "name": "Placeless.2021", "status": "Completed", "storage": "", "fail_message": ""},
     {"nzo_id": "unpacking-1", "name": "Unpacking.2021", "status": "Extracting", "storage": "", "fail_message": ""},
     {"nzo_id": "3676ec41-c72d", "name": "Missing.2021.1080p - https://api.nzbgeek.info/api?t=get&id=1&apikey=geek-secret", "status": "Failed", "storage": "",
      "fail_message": "URL Fetching failed; https://api.nzbgeek.info/api?t=get&id=1&apikey=geek-secret"}]}}"#
@@ -19,6 +20,7 @@ test "jobs from the queue and the history, without the key" {
         assert jobs == [
             jugularr.sabnzbd.Job { id: "29be809c-cfcb", name: "Wings.1927.1080p.BluRay.x264-GRP", state: .Active { percent: 37 } }
             jugularr.sabnzbd.Job { id: "done-1", name: "Done.2021", state: .Completed { path: "/downloads/complete/jugularr/Done.2021" } }
+            jugularr.sabnzbd.Job { id: "placeless-1", name: "Placeless.2021", state: .Active { percent: 100 } }
             jugularr.sabnzbd.Job { id: "unpacking-1", name: "Unpacking.2021", state: .Active { percent: 100 } }
             jugularr.sabnzbd.Job { id: "3676ec41-c72d", name: "Missing.2021.1080p", state: .Failed { reason: "URL Fetching failed;" } }
         ]

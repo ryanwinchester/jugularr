@@ -8,7 +8,7 @@ namespace jugularr.pipeline
 /// in which it can't be reached at all doesn't count against a download it has.
 priv const GRACE_S: i64 = 300
 
-/// After this many releases of one title, each further failure also waits before the next search. If
+/// After this many releases of one item, each further failure also waits before the next search. If
 /// they all fail the cause is likely elsewhere, such as NZBGeek's daily limit.
 priv const QUICK_TRIES: u64 = 3
 
@@ -37,60 +37,175 @@ pub fn settle(mut db: bsqlite.Database, s: jugularr.settings.Settings, now: i64)
     }
 }
 
+/// How many searches to do before looking at the open downloads again.
+priv const SEARCHES: u64 = 20
+
+/// How often an episode isn't found by itself before a whole season is considered for it.
+priv const LONELY_SEARCHES: u64 = 3
+
+/// NZBGeek is in trouble or had enough of us.
+@derive(Copy)
+priv struct Pause { until: i64 }
+
 /// Searches for what is due and sends the best release of each to SABnzbd. Returns the time before
-/// which not to search again: `now`, unless NZBGeek is in trouble or had enough of us.
+/// which not to search again: `now`, unless NZBGeek needs a rest.
 pub fn search(mut db: bsqlite.Database, s: jugularr.settings.Settings, profile: jugularr.rank.Profile, now: i64) -> i64 needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error } {
+    try { search_due(mut db, s, profile, now)?; now } catch {
+        Pause { until } => until
+        _ => ?
+    }
+}
+
+priv fn search_due(mut db: bsqlite.Database, s: jugularr.settings.Settings, profile: jugularr.rank.Profile, now: i64) needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error, Pause } {
+    let searches: u64 = 0
+    // Items that a release found for another one brings along.
+    let claimed: Set<i64> = Set.new()
+    let packs_tried: Set<str> = Set.new()
     for item in jugularr.store.due(mut db, now)? {
+        if claimed.contains(item.id) { continue }
+        if searches >= SEARCHES { return }
         let found = jugularr.store.title(mut db, item.title_id)?
         let .Some(title) = found else { continue }
-        // Shows come in step 4.
-        if title.kind is .Show { continue }
-        let label = jugularr.library.label(title)
-        let candidates = try { find_movie(s, title)? } catch {
-            jugularr.api.Error.Limited { service } => {
-                say("$service says too many requests; waiting an hour")
-                return now + 3600
-            }
-            e => {
-                say("$label: $e")
-                if e is .Missing { .. } | .Refused { .. } {
-                    jugularr.store.put_off(mut db, item, now)?
-                    continue
-                }
-                return now + 300
-            }
-        }
-        let tried = jugularr.store.tried(mut db, item.title_id)?
-        candidates.retain({ c => !tried.contains(c.guid) })
-        let count = candidates.len()
-        let wanted = jugularr.rank.Wanted {
-            titles: names(title), year: title.year, item: .Movie, minutes: item.minutes, language: title.language.clone(),
-        }
-        let ranked = jugularr.rank.rank(move candidates, wanted, profile)
-        if ranked.is_empty() || ranked[0].refusal.is_some() {
-            say("$label: nothing suitable among $count releases")
-            jugularr.store.put_off(mut db, item, now)?
+        let label = label_of(title, item)
+        if title.kind is .Movie {
+            searches += 1
+            let candidates = heard(try { find_movie(s, title)? }, label, now)?
+            let best = pick(mut db, title, item.title_id, .Movie, item.minutes, move candidates, profile)?
+            if best is .Some(b) { grab(mut db, s, label, item, [item.id], b, now)? } else { none_for(mut db, label, item, now)? }
             continue
         }
-        let best: view jugularr.rank.Candidate = ranked[0].candidate
-        if tried.len() >= QUICK_TRIES { jugularr.store.put_off(mut db, item, now)? }
-        let id = try { jugularr.store.start_download(mut db, item.title_id, [item.id], best.guid, best.name, now)? } catch {
-            jugularr.store.Taken {} => continue
-            _ => ?
+        let season = jugularr.store.season(mut db, item.title_id, item.season)?
+        if packs_tried.insert("${item.title_id}/${item.season}") && suits_pack(season) {
+            searches += 1
+            let name = "${jugularr.library.label(title)} season ${item.season}"
+            let candidates = heard(try { find_season(s, title, item.season)? }, name, now)?
+            let kind = jugularr.rank.Item.Season { season: item.season, episodes: season.len() }
+            let best = pick(mut db, title, item.title_id, kind, usual_minutes(season), move candidates, profile)?
+            if best is .Some(b) {
+                let ids = [i.id for i in season if i.state is .Wanted]
+                for id in ids { claimed.insert(id) }
+                grab(mut db, s, name, item, ids, b, now)?
+                continue
+            }
         }
-        say("$label: grabbing ${best.name}")
-        let _ = send(mut db, s, jugularr.store.Download {
-            id, title_id: item.title_id, guid: best.guid.clone(), name: best.name.clone(), job_id: .None, started_at: now,
-        })?
+        searches += 1
+        let candidates = heard(try { find_episode(s, title, item)? }, label, now)?
+        let kind = jugularr.rank.Item.Episode { season: item.season, episode: item.episode }
+        let minutes = if item.minutes > 0 { item.minutes } else { usual_minutes(season) }
+        let best = pick(mut db, title, item.title_id, kind, minutes, move candidates, profile)?
+        let .Some(b) = best else {
+            none_for(mut db, label, item, now)?
+            continue
+        }
+        let ids: Vec<i64> = [item.id]
+        if jugularr.release.parse(b.name).numbering is .Episodes { first, last, .. } {
+            for i in season {
+                if i.id != item.id && i.state is .Wanted && first <= i.episode && i.episode <= last && !claimed.contains(i.id) { ids.push(i.id) }
+            }
+        }
+        for id in ids { claimed.insert(id) }
+        grab(mut db, s, label, item, ids, b, now)?
     }
-    now
+}
+
+/// The releases an answer holds. None when this one search was turned down; no answer at all ends
+/// the round.
+priv fn heard(move answer: std.Result<Vec<jugularr.rank.Candidate>, jugularr.api.Error>, label: str, now: i64) -> Vec<jugularr.rank.Candidate> needs { std.sys.Stdio } fails { Pause } {
+    match move answer {
+        .Ok(candidates) => candidates
+        .Err(e) => {
+            say("$label: $e")
+            match e {
+                .Limited { .. } => fail Pause { until: now + 3600 }
+                .Missing { .. } | .Refused { .. } => []
+                .Unreachable { .. } | .Unauthorized { .. } | .Garbled { .. } => fail Pause { until: now + 300 }
+            }
+        }
+    }
+}
+
+/// Whether to look for a whole season first: it has aired, and we lack at least half of it, or
+/// something in it can't be found by itself.
+priv fn suits_pack(season: Vec<jugularr.store.Item>) -> bool {
+    let wanted: u64 = 0
+    let lonely = false
+    for i in season {
+        match i.state {
+            .Waiting => return false
+            .Wanted => {
+                wanted += 1
+                if i.searches >= LONELY_SEARCHES { lonely = true }
+            }
+            .Grabbed | .Have => {}
+        }
+    }
+    season.len() > 1 && (wanted * 2 >= season.len() || lonely)
+}
+
+/// The average running time of the episodes that have one.
+priv fn usual_minutes(season: Vec<jugularr.store.Item>) -> u64 {
+    let total: u64 = 0
+    let known: u64 = 0
+    for i in season {
+        if i.minutes == 0 { continue }
+        total = std.u64.saturating_add(total, i.minutes)
+        known += 1
+    }
+    if known == 0 { 0 } else { total / known }
+}
+
+/// The best release that is good enough and hasn't been tried.
+priv fn pick(mut db: bsqlite.Database, t: jugularr.Title, title_id: i64, item: jugularr.rank.Item, minutes: u64, move candidates: Vec<jugularr.rank.Candidate>, profile: jugularr.rank.Profile) -> Option<jugularr.rank.Candidate> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let tried = jugularr.store.tried(mut db, title_id)?
+    candidates.retain({ c => !tried.contains(c.guid) })
+    let wanted = jugularr.rank.Wanted { titles: names(t), year: t.year, item, minutes, language: t.language.clone() }
+    let ranked = jugularr.rank.rank(move candidates, wanted, profile)
+    if ranked.is_empty() || ranked[0].refusal.is_some() { return .None }
+    .Some(ranked[0].candidate.clone())
+}
+
+/// Claims the items for a release and sends it to SABnzbd.
+priv fn grab(mut db: bsqlite.Database, s: jugularr.settings.Settings, label: str, item: jugularr.store.Item, ids: Vec<i64>, best: jugularr.rank.Candidate, now: i64) needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error } {
+    if jugularr.store.failures(mut db, item.id)? >= QUICK_TRIES { jugularr.store.put_off(mut db, item, now)? }
+    let id = try { jugularr.store.start_download(mut db, item.title_id, ids, best.guid, best.name, now)? } catch {
+        jugularr.store.Taken {} => return
+        _ => ?
+    }
+    say("$label: grabbing ${best.name}")
+    let _ = send(mut db, s, jugularr.store.Download {
+        id, title_id: item.title_id, guid: best.guid.clone(), name: best.name.clone(), job_id: .None, started_at: now,
+    })?
+}
+
+priv fn none_for(mut db: bsqlite.Database, label: str, item: jugularr.store.Item, now: i64) needs { std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error } {
+    say("$label: nothing suitable yet")
+    jugularr.store.put_off(mut db, item, now)?
+}
+
+priv fn label_of(t: jugularr.Title, item: jugularr.store.Item) -> str {
+    match t.kind { .Movie => jugularr.library.label(t), .Show => "${jugularr.library.label(t)} ${code(item.season, item.episode)}" }
+}
+
+priv fn code(season: u64, episode: u64) -> str {
+    let s = if season < 10 { "S0$season" } else { "S$season" }
+    if episode < 10 { "${s}E0$episode" } else { "${s}E$episode" }
 }
 
 priv fn find_movie(s: jugularr.settings.Settings, t: jugularr.Title) -> Vec<jugularr.rank.Candidate> needs { http.Client } fails { jugularr.api.Error } {
     if t.imdb_id is .Some(id) { return jugularr.nzbgeek.movie(s, id)? }
     let words = t.name.clone()
     if t.year is .Some(y) { words.push(" $y") }
-    jugularr.nzbgeek.named(s, words)?
+    jugularr.nzbgeek.named(s, .Movie, words)?
+}
+
+priv fn find_season(s: jugularr.settings.Settings, t: jugularr.Title, season: u64) -> Vec<jugularr.rank.Candidate> needs { http.Client } fails { jugularr.api.Error } {
+    if t.tvdb_id is .Some(id) { return jugularr.nzbgeek.season(s, id, season)? }
+    jugularr.nzbgeek.named(s, .Show, "${t.name} ${if season < 10 { "S0$season" } else { "S$season" }}")?
+}
+
+priv fn find_episode(s: jugularr.settings.Settings, t: jugularr.Title, item: jugularr.store.Item) -> Vec<jugularr.rank.Candidate> needs { http.Client } fails { jugularr.api.Error } {
+    if t.tvdb_id is .Some(id) { return jugularr.nzbgeek.episode(s, id, item.season, item.episode)? }
+    jugularr.nzbgeek.named(s, .Show, "${t.name} ${code(item.season, item.episode)}")?
 }
 
 priv fn names(t: jugularr.Title) -> Vec<str> {
@@ -131,31 +246,72 @@ priv fn give_up(mut db: bsqlite.Database, d: jugularr.store.Download, reason: st
 priv fn bring_in(mut db: bsqlite.Database, s: jugularr.settings.Settings, d: jugularr.store.Download, path: str) needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error } {
     let found = jugularr.store.title(mut db, d.title_id)?
     let .Some(title) = found else { return }
+    let parts = jugularr.store.parts(mut db, d.id)?
     let files: Vec<(i64, str)> = []
-    for part in jugularr.store.parts(mut db, d.id)? {
-        let done = finished_before(part)
-        let target = if done is .Some(t) { t } else {
-            let plan = try {
-                let video = jugularr.library.find_video(path)?
-                let target = jugularr.library.movie_path(s, title, video)?
-                (video, target)
-            } catch {
-                jugularr.library.Error.NoVideo => { give_up(mut db, d, "there is no video in it")?; return }
-                e => { say("${d.name}: $e"); return }
-            }
-            jugularr.store.set_moving(mut db, d.id, part.item_id, plan.0, plan.1)?
-            try { jugularr.library.move_video(plan.0, plan.1)? } catch { e => { say("${d.name}: $e"); return } }
-            plan.1
+    let left: Vec<jugularr.store.Part> = []
+    for part in parts {
+        if finished_before(part) is .Some(target) { files.push((part.item_id, target)) } else { left.push(part.clone()) }
+    }
+    if !left.is_empty() {
+        let moves = try { plan(s, title, path, left, parts.len() == 1)? } catch {
+            jugularr.library.Error.NoVideo => []
+            e => { say("${d.name}: $e"); return }
         }
-        files.push((part.item_id, target))
+        for m in moves {
+            // All of them before the move: a file with two episodes is in place for both or neither.
+            for id in m.items { jugularr.store.set_moving(mut db, d.id, id, m.from, m.to)? }
+            try { jugularr.library.move_video(m.from, m.to)? } catch { e => { say("${d.name}: $e"); return } }
+            for id in m.items { files.push((id, m.to.clone())) }
+        }
+    }
+    if files.is_empty() {
+        give_up(mut db, d, "it holds no video of what was asked for")?
+        return
     }
     // Before the download is closed, so that a restart in between announces it again, not never.
+    let news: Vec<str> = []
     for file in files {
-        say("${jugularr.library.label(title)}: in the library at ${file.1}")
+        // A season is one piece of news.
+        let place = match title.kind { .Movie => file.1.clone(), .Show => std.path.parent(file.1) ?? file.1.clone() }
+        if !news.contains(place) { news.push(place) }
+    }
+    say("${jugularr.library.label(title)}: ${files.len()} of ${parts.len()} from ${d.name} in the library")
+    for place in news {
         // Jellyfin also looks for itself now and then, so this isn't worth holding things up for.
-        try { jugularr.jellyfin.announce(s, s.jellyfin_path(file.1))? } catch { e => { say("$e") } }
+        try { jugularr.jellyfin.announce(s, s.jellyfin_path(place))? } catch { e => { say("$e") } }
     }
     jugularr.store.finish_download(mut db, d.id, files)?
+}
+
+/// One file to move, and the items it holds.
+priv struct Move { from: str, to: str, items: Vec<i64> }
+
+/// Matches the videos of a download to the items it was meant to bring. Items without one are left
+/// out.
+priv fn plan(s: jugularr.settings.Settings, t: jugularr.Title, path: str, parts: Vec<jugularr.store.Part>, alone: bool) -> Vec<Move> needs { std.sys.Fs } fails { jugularr.library.Error } {
+    let videos = jugularr.library.videos(path)?
+    if t.kind is .Movie {
+        // Samples and extras are smaller.
+        let from = videos[0].path.clone()
+        let to = jugularr.library.movie_path(s, t, from)?
+        return [Move { from, to, items: [p.item_id for p in parts] }]
+    }
+    let moves: Vec<Move> = []
+    let placed: Set<i64> = Set.new()
+    for v in videos {
+        let named = jugularr.library.episodes_in(v.path, path)
+        let e = if named is .Some(n) { n } else {
+            // Names are often scrambled. That's no matter if there is only one thing it can be.
+            if !alone || !placed.is_empty() { continue }
+            jugularr.library.Episodes { season: parts[0].season, first: parts[0].episode, last: parts[0].episode }
+        }
+        // The largest comes first, so a sample finds its episode taken.
+        let items = [p.item_id for p in parts if p.season == e.season && e.first <= p.episode && p.episode <= e.last && !placed.contains(p.item_id)]
+        if items.is_empty() { continue }
+        for id in items { placed.insert(id) }
+        moves.push(Move { from: v.path.clone(), to: jugularr.library.episode_path(s, t, e, v.path)?, items })
+    }
+    moves
 }
 
 /// The file an earlier run put in place before it stopped, if it got that far.

@@ -2,11 +2,12 @@
 namespace jugularr
 
 priv const USAGE: str = """
-usage: jugularr check               try every service and folder in .env
-       jugularr search WORDS        find a movie or show, and its id
-       jugularr request movie ID    add a movie to look for
-       jugularr status              show how every request is doing
-       jugularr run                 search, download and import until stopped
+usage: jugularr check                        try every service and folder in .env
+       jugularr search WORDS                 find a movie or show, and its id
+       jugularr request movie ID             add a movie to look for
+       jugularr request show ID [SEASON...]  add seasons of a show, or all of them and those to come
+       jugularr status                       show how every request is doing
+       jugularr run                          search, download and import until stopped
 
 """
 
@@ -28,11 +29,15 @@ pub fn main() -> u8 {
 /// Carries out one command and returns the exit status.
 priv fn act(args: Vec<str>) -> u8 needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { jugularr.settings.Error, jugularr.commands.Stopped } {
     let command = if args.is_empty() { "" } else { args[0].clone() }
-    let id = if command == "request" && args.len() == 3 && args[1] == "movie" { std.num.parse_u64(args[2]) ?? 0 } else { 0 }
+    // The id, and after it seasons.
+    let numbers: Vec<u64> = []
+    if command == "request" {
+        for i in 2..args.len() { numbers.push(std.num.parse_u64(args[i]) ?? { numbers.clear(); break }) }
+    }
     let good = match command {
         "check" | "status" | "run" => args.len() == 1
         "search" => args.len() > 1
-        "request" => id > 0
+        "request" => !numbers.is_empty() && (args[1] == "show" || args[1] == "movie" && numbers.len() == 1)
         _ => false
     }
     if !good {
@@ -51,7 +56,12 @@ priv fn act(args: Vec<str>) -> u8 needs { http.Client, std.sys.Clock, std.sys.En
     }
     defer bsqlite.Database.close(move db)
     if command == "status" { jugularr.commands.status(mut db)? }
-    if command == "request" { jugularr.commands.request_movie(mut db, s, id, std.time.utc(std.sys.Clock.wall()).date)? }
+    if command == "request" {
+        let wall = std.sys.Clock.wall()
+        if args[1] == "movie" { jugularr.commands.request_movie(mut db, s, numbers[0], wall)? } else {
+            jugularr.commands.request_show(mut db, s, numbers[0], numbers.slice(1, numbers.len()), wall)?
+        }
+    }
     if command == "run" {
         // Two of them would send everything twice.
         let held = try { std.sys.Fs.try_lock_path(s.database)? } catch { e => fail jugularr.commands.Stopped { why: "$e" } }

@@ -11,7 +11,7 @@ How the app is built and works is in [ARCHITECTURE.md](../ARCHITECTURE.md).
 | 1. Release parser and ranking | It passes a large table of real release names | Done |
 | 2. Config, database and API clients | Each client passes stubbed tests and one live call | Written; TMDB and NZBGeek still need a live call with real keys (`jugularr check`) |
 | 3. One movie from the command line | It appears in Jellyfin, even if the app is killed midway | Done with stand-ins for TMDB, NZBGeek and Usenet; not yet with the real ones |
-| 4. TV | Single episodes, season packs and newly aired episodes work | |
+| 4. TV | Single episodes, season packs and newly aired episodes work | Done with the same stand-ins; not yet with the real ones |
 | 5. Web UI | You can search, request, see status, retry and pick a release by hand | |
 | 6. Migration | The Sonarr and Radarr libraries are imported and nothing downloads twice | |
 
@@ -25,7 +25,6 @@ Not in the first version: anime numbering, daily shows, torrents, more than one 
 
 ## Still to design in
 
-- NZBGeek's newest posts are checked regularly, so that new episodes don't wait for their own search (step 4).
 - The web server and the worker live and die together, under `std.tasks` `all { }` (step 5).
 
 ## Risks
@@ -37,7 +36,9 @@ Not in the first version: anime numbering, daily shows, torrents, more than one 
 
 ## Known gaps
 
-- A movie with no release date, or whose date changes, isn't looked up again. Step 4 needs the same for new episodes.
+- Shows without a TVDB id on TMDB are searched for by name, which has not been tried.
+- Files in a pack named by episode only, such as `E03.mkv` or `203.mkv`, are not recognised. Those episodes are then looked for one by one.
+- SABnzbd is asked for its last 500 jobs. If more than that finish while jugularr is off, the rest look lost and are downloaded again.
 - What a finished download holds besides the film, such as a sample, stays in SABnzbd's folder.
 - Subtitles that come as separate files aren't imported.
 
@@ -54,3 +55,11 @@ SABnzbd 5.2.0 and Jellyfin 12.4.0 were run for real, on their own, with throwawa
 The real SABnzbd and Jellyfin ran with a fake TMDB, NZBGeek and Usenet server. NZBGeek's best-ranked release had all its articles missing, so the app had to give up on it and take the next.
 
 The app was killed with `kill -9` at random moments, 40 to 200 times per movie, until the movie was in. 27 such runs, 26 of them with the library on a separate disk, each ended with one download per release and one intact film. That showed one fault, now fixed: a kill in the middle of a copy left the hidden partial file behind.
+
+## How step 4 was tested
+
+The same setup as step 3, with a show: a season pack that lacked an episode, that episode first as a dead release and then a good one with a scrambled file name, a file holding two episodes, and an episode airing the next day. The app was killed 24 times on the way. Every episode ended up in Jellyfin under its own number, each file matched its original, and no release was fetched twice.
+
+The clock was then moved on: the last episode aired and a new season appeared on TMDB. Both were found and filed without asking again.
+
+That showed one fault, now fixed: SABnzbd reports a job as completed a moment before it says where the files are.

@@ -9,9 +9,9 @@ One app in place of Seerr, Sonarr, Radarr and Prowlarr, written in [Blood](https
 </div>
 
 > [!WARNING]
-> Early and unfinished. Movies work from the command line; TV shows and the web page don't exist yet. See the [plan](docs/plan.md).
+> Early and unfinished. Movies and shows work from the command line; the web page doesn't exist yet. See the [plan](docs/plan.md).
 
-Request a movie, and jugularr finds a release on NZBGeek, has SABnzbd download it, and files it where Jellyfin finds it.
+Request a movie or show, and jugularr finds a release on NZBGeek, has SABnzbd download it, and files it where Jellyfin finds it.
 
 ## Set up
 
@@ -30,7 +30,9 @@ blood build jugularr.main -o jugularr
 
 ```sh
 ./jugularr search wings          # find a title and its id
-./jugularr request movie 28966   # add it
+./jugularr request movie 28966   # add a movie
+./jugularr request show 5908     # add a show, with the seasons still to come
+./jugularr request show 5908 2   # or only some seasons
 ./jugularr run                   # search, download and import until stopped
 ./jugularr status                # see how each request is doing
 ```

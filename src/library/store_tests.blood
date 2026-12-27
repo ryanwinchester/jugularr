@@ -55,7 +55,7 @@ test "items are wanted once their date comes" {
         assert release(mut db, std.time.parse_date("1927-09-17")?)? == 0
         assert due(mut db, 1000)?.is_empty()
         assert release(mut db, std.time.parse_date("1927-09-18")?)? == 1
-        assert due(mut db, 1000)? == [Item { id: item, title_id: id, season: 0, episode: 0, name: "Wings", minutes: 155, searches: 0 }]
+        assert due(mut db, 1000)? == [Item { id: item, title_id: id, season: 0, episode: 0, name: "Wings", minutes: 155, available_on: day("1927-09-18"), state: .Wanted, searches: 0 }]
         // Refreshing the details later doesn't send it back.
         assert save_item(mut db, id, 0, 0, "Wings", 156, .None)? == item
         assert due(mut db, 1000)?[0].minutes == 156
@@ -67,7 +67,8 @@ test "searches that find nothing get rarer" {
         let db = memory()?
         defer bsqlite.Database.close(move db)
         let _ = wanted_season(mut db, 1)?
-        let now: i64 = 0
+        // Long after the episode was new.
+        let now: i64 = 1_800_000_000
         let waits: Vec<i64> = []
         for _ in 0..7 {
             let item = due(mut db, now)?[0].clone()
@@ -124,8 +125,10 @@ test "a failed download frees its items, once" {
         let (show, ids) = wanted_season(mut db, 1)?
         let first = start_download(mut db, show, ids, "guid-1", "A", 10)?
         fail_download(mut db, first, "too many missing articles")?
+        assert overview(mut db)?[0].last_failure == .Some("too many missing articles")
         assert due(mut db, 0)?.len() == 1
         let second = start_download(mut db, show, ids, "guid-2", "B", 20)?
+        assert overview(mut db)?[0].last_failure == .None
         // Hearing about the first again must not free what the second holds.
         fail_download(mut db, first, "again")?
         assert due(mut db, 100)?.is_empty()
@@ -161,5 +164,87 @@ test "the database survives closing, and one from the future is refused" {
             _ => ?
         }
         assert refused
+    }
+}
+
+test "something new is searched for every hour" {
+    provide { std.sys.MemFs } {
+        let db = memory()?
+        defer bsqlite.Database.close(move db)
+        let _ = wanted_season(mut db, 1)?
+        // The third day after the episode's date, and then the fourth.
+        let aired = std.time.days_from_civil(std.time.parse_date("2025-01-01")?) * 86400
+        let now = aired + 3 * 86400
+        for _ in 0..5 {
+            put_off(mut db, due(mut db, now)?[0], now)?
+            assert due(mut db, now + 3599)?.is_empty()
+            now += 3600
+        }
+        let item = due(mut db, now)?[0].clone()
+        assert item.searches == 0
+        now = aired + 4 * 86400
+        put_off(mut db, item, now)?
+        put_off(mut db, due(mut db, now + 3600)?[0], now + 3600)?
+        assert due(mut db, now + 2 * 3600)?.is_empty()
+    }
+}
+
+test "a postponed episode waits again" {
+    provide { std.sys.MemFs } {
+        let db = memory()?
+        defer bsqlite.Database.close(move db)
+        let (show, _) = wanted_season(mut db, 2)?
+        let _ = save_item(mut db, show, 2, 2, "Episode 2", 45, day("2025-07-01"))?
+        let _ = release(mut db, std.time.parse_date("2025-06-02")?)?
+        assert [i.state for i in season(mut db, show, 2)?] == [.Wanted, .Waiting]
+    }
+}
+
+test "episodes TMDB dropped are forgotten, except those we hold" {
+    provide { std.sys.MemFs } {
+        let db = memory()?
+        defer bsqlite.Database.close(move db)
+        let (show, ids) = wanted_season(mut db, 4)?
+        let _ = start_download(mut db, show, [ids[1]], "guid-1", "E02", 10)?
+        forget_others(mut db, show, 2, [1, 4])?
+        assert [i.episode for i in season(mut db, show, 2)?] == [1, 2, 4]
+    }
+}
+
+test "seasons add up, and titles take turns being refreshed" {
+    provide { std.sys.MemFs } {
+        let db = memory()?
+        defer bsqlite.Database.close(move db)
+        let movie = save_title(mut db, wings())?
+        let show = save_title(mut db, camera())?
+        request_seasons(mut db, show, Seasons { all: false, numbers: [2] })?
+        request_seasons(mut db, show, Seasons { all: false, numbers: [0, 2] })?
+        assert requested_seasons(mut db, show)? == Seasons { all: false, numbers: [0, 2] }
+        request_seasons(mut db, show, Seasons { all: true, numbers: [] })?
+        assert requested_seasons(mut db, show)? == Seasons { all: true, numbers: [0, 2] }
+
+        assert stale(mut db, 100, 5)? == [show]
+        // A movie only while it isn't out.
+        let _ = save_item(mut db, movie, 0, 0, "Wings", 155, day("1927-09-18"))?
+        set_refresh(mut db, show, 50)?
+        assert stale(mut db, 100, 5)? == [movie, show]
+        assert stale(mut db, 100, 1)? == [movie]
+        let _ = release(mut db, std.time.parse_date("1928-01-01")?)?
+        assert stale(mut db, 100, 5)? == [show]
+        set_refresh(mut db, show, 101)?
+        assert stale(mut db, 100, 5)?.is_empty()
+    }
+}
+
+test "a database from before shows is upgraded in place" {
+    provide { std.sys.MemFs } {
+        let db = bsqlite.Database.open_memory_rw()?
+        defer bsqlite.Database.close(move db)
+        let _ = db.exec(MIGRATIONS[0])?
+        let _ = db.exec("PRAGMA user_version = 1")?
+        let id = save_title(mut db, wings())?
+        prepare(mut db)?
+        assert title(mut db, id)? == .Some(wings())
+        assert requested_seasons(mut db, id)? == Seasons { all: false, numbers: [] }
     }
 }

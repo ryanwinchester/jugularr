@@ -1,0 +1,83 @@
+/// Keeps what we know of a title in step with TMDB: its details, episodes and dates.
+namespace jugularr.refresh
+
+/// How long until a title is looked up again.
+priv const AGAIN_S: i64 = 86_400
+priv const AGAIN_AFTER_ERROR_S: i64 = 3600
+
+/// What TMDB says about a title and the seasons that were asked for. A movie is an only episode,
+/// with 0 for season and number.
+pub struct Details {
+    pub title: jugularr.Title,
+    pub seasons: Vec<Listing>,
+    /// Every season the show has, asked for or not.
+    pub known: Vec<u64>,
+}
+
+pub struct Listing { pub season: u64, pub episodes: Vec<jugularr.tmdb.Episode> }
+
+pub fn fetch_movie(s: jugularr.settings.Settings, tmdb_id: u64) -> Details needs { http.Client } fails { jugularr.api.Error } {
+    let m = jugularr.tmdb.movie(s, tmdb_id)?
+    let only = jugularr.tmdb.Episode { season: 0, number: 0, name: m.title.clone(), airs_on: m.available_on, minutes: m.minutes }
+    Details {
+        title: jugularr.Title {
+            kind: .Movie, tmdb_id, imdb_id: m.imdb_id.clone(), tvdb_id: .None, name: m.title.clone(),
+            aliases: m.aliases.clone(), year: m.year, language: m.language.clone(),
+        },
+        seasons: [Listing { season: 0, episodes: [only] }],
+        known: [],
+    }
+}
+
+pub fn fetch_show(s: jugularr.settings.Settings, tmdb_id: u64, wanted: jugularr.store.Seasons) -> Details needs { http.Client } fails { jugularr.api.Error } {
+    let show = jugularr.tmdb.show(s, tmdb_id)?
+    let seasons: Vec<Listing> = []
+    for n in show.seasons {
+        if !(wanted.all && n > 0) && !wanted.numbers.contains(n) { continue }
+        seasons.push(Listing { season: n, episodes: jugularr.tmdb.episodes(s, tmdb_id, n)? })
+    }
+    Details {
+        title: jugularr.Title {
+            kind: .Show, tmdb_id, imdb_id: .None, tvdb_id: show.tvdb_id, name: show.name.clone(),
+            aliases: show.aliases.clone(), year: show.year, language: show.language.clone(),
+        },
+        seasons,
+        known: show.seasons.clone(),
+    }
+}
+
+/// Saves the details, all or nothing, and returns the title's id.
+pub fn save(mut db: bsqlite.Database, d: Details, now: i64) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    db.transaction_immediate({ mut tx =>
+        let id = jugularr.store.save_title(mut tx, d.title)?
+        for listing in d.seasons {
+            // An empty season is more likely a gap in TMDB than the end of every episode.
+            if listing.episodes.is_empty() { continue }
+            for e in listing.episodes {
+                let _ = jugularr.store.save_item(mut tx, id, e.season, e.number, e.name, e.minutes, e.airs_on)?
+            }
+            jugularr.store.forget_others(mut tx, id, listing.season, [e.number for e in listing.episodes])?
+        }
+        jugularr.store.set_refresh(mut tx, id, now + AGAIN_S)?
+        id
+    })?
+}
+
+/// Looks up a few of the titles whose turn it is.
+pub fn refresh_stale(mut db: bsqlite.Database, s: jugularr.settings.Settings, now: i64) needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error } {
+    for id in jugularr.store.stale(mut db, now, 5)? {
+        let found = jugularr.store.title(mut db, id)?
+        let .Some(title) = found else { continue }
+        let wanted = jugularr.store.requested_seasons(mut db, id)?
+        let details = try {
+            match title.kind { .Movie => fetch_movie(s, title.tmdb_id)?, .Show => fetch_show(s, title.tmdb_id, wanted)? }
+        } catch {
+            e => {
+                std.sys.Stdio.eprintln("${jugularr.library.label(title)}: $e")
+                jugularr.store.set_refresh(mut db, id, now + AGAIN_AFTER_ERROR_S)?
+                continue
+            }
+        }
+        let _ = save(mut db, details, now)?
+    }
+}

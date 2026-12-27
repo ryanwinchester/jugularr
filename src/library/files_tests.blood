@@ -22,17 +22,17 @@ test "names are safe on any disk" {
     assert label(movie(long)).len() < 200
 }
 
-test "the largest video wins, and links don't count" {
+test "videos come largest first, and links don't count" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/d/Wings/Sample")?
         std.sys.write_text("/d/Wings/Sample/sample.mkv", "xx")?
         std.sys.write_text("/d/Wings/readme.txt", "much longer than any video here")?
         std.sys.write_text("/d/Wings/wings.MKV", "xxxxxxxx")?
-        assert find_video("/d/Wings")? == "/d/Wings/wings.MKV"
-        assert find_video("/d/Wings/wings.MKV")? == "/d/Wings/wings.MKV"
+        assert [v.path.clone() for v in videos("/d/Wings")?] == ["/d/Wings/wings.MKV", "/d/Wings/Sample/sample.mkv"]
+        assert videos("/d/Wings/wings.MKV")?[0].path == "/d/Wings/wings.MKV"
         std.sys.Fs.make_dir_all("/d/Empty")?
-        assert (try { let _ = find_video("/d/Empty")?; "" } catch { e => "$e" }) == "there is no video in it"
-        assert (try { let _ = find_video("/d/Gone")?; "" } catch { e => "$e" }).starts_with("nothing at /d/Gone")
+        assert (try { let _ = videos("/d/Empty")?; "" } catch { e => "$e" }) == "there is no video in it"
+        assert (try { let _ = videos("/d/Gone")?; "" } catch { e => "$e" }).starts_with("nothing at /d/Gone")
     }
 }
 
@@ -71,5 +71,28 @@ test "moving never replaces a file" {
         assert std.sys.Fs.read_text(other)? == "again"
         assert !std.sys.Fs.exists(dir.join(".c.mkv.blood-tmp-1-2")?)? && std.sys.Fs.exists(dir.join(".c.srt")?)?
         assert try { copy_video(from, to)?; false } catch { e => e.kind is .Exists }
+    }
+}
+
+priv fn at(season: u64, first: u64, last: u64) -> Option<Episodes> { .Some(Episodes { season, first, last }) }
+
+test "episodes are read from a file's name, or else its folder's" {
+    let root = "/d/Man.with.a.Camera.S02.1080p.WEB.H264-GRP"
+    assert episodes_in("$root/man.with.a.camera.s02e03.1080p.web.h264-grp.mkv", root) == at(2, 3, 3)
+    assert episodes_in("$root/S02E03.mkv", root) == at(2, 3, 3)
+    assert episodes_in("$root/Man with a Camera - 2x03 - The Man Below.mkv", root) == at(2, 3, 3)
+    assert episodes_in("$root/Man.with.a.Camera.S02E09E10.mkv", root) == at(2, 9, 10)
+    assert episodes_in("$root/Man.with.a.Camera.S02E04.1080p.WEB.H264-GRP/a8f3e1.mkv", root) == at(2, 4, 4)
+    // The download's own folder names all of it, not this file.
+    assert episodes_in("$root/a8f3e1.mkv", root) == .None
+}
+
+test "episodes are filed by season" {
+    provide { std.sys.MemFs } {
+        let s = jugularr.fixtures.settings()
+        std.sys.Fs.make_dir_all("/media/shows")?
+        let show = jugularr.Title { kind: .Show, ..movie("Man with a Camera") }
+        assert episode_path(s, show, Episodes { season: 2, first: 3, last: 3 }, "/d/x.mkv")? == "/media/shows/Man with a Camera (1927) [tmdbid-7]/Season 02/Man with a Camera (1927) S02E03.mkv"
+        assert episode_path(s, show, Episodes { season: 0, first: 9, last: 10 }, "/d/x.MP4")? == "/media/shows/Man with a Camera (1927) [tmdbid-7]/Season 00/Man with a Camera (1927) S00E09-E10.mp4"
     }
 }

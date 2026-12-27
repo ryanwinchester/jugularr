@@ -1,0 +1,60 @@
+namespace jugularr.refresh
+
+priv const SHOW: str = r#"{"id": 5908, "name": "Man with a Camera", "original_language": "en", "first_air_date": "1958-10-10",
+    "seasons": [{"season_number": 0}, {"season_number": 1}, {"season_number": 2}],
+    "external_ids": {"tvdb_id": 77424}, "alternative_titles": {"results": []}}"#
+
+priv fn tmdb(second: str) needs { http.ClientStubCtrl } {
+    http.ClientStubCtrl.on_get("/3/tv/5908", 200, SHOW)
+    http.ClientStubCtrl.on_get("/3/tv/5908/season/1", 200, r#"{"episodes": [{"episode_number": 1, "name": "Second Avenue Assassin", "air_date": "1958-10-10", "runtime": 25}]}"#)
+    http.ClientStubCtrl.on_get("/3/tv/5908/season/2", 200, second)
+}
+
+test "a show asked for in full gets new seasons and episodes, but no specials" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let db = bsqlite.Database.open_memory_rw()?
+        defer bsqlite.Database.close(move db)
+        jugularr.store.prepare(mut db)?
+        let s = jugularr.fixtures.settings()
+        let wanted = jugularr.store.Seasons { all: true, numbers: [] }
+        let id: i64 = 0
+        provide { http.Client.Stub(.empty()) } {
+            tmdb(r#"{"episodes": []}"#)
+            id = save(mut db, fetch_show(s, 5908, wanted)?, 0)?
+            jugularr.store.request_seasons(mut db, id, wanted)?
+        }
+        assert jugularr.store.season(mut db, id, 1)?.len() == 1 && jugularr.store.season(mut db, id, 2)?.is_empty()
+
+        provide { http.Client.Stub(.empty()) } {
+            tmdb(r#"{"episodes": [{"episode_number": 1, "name": "The Killer", "air_date": "1959-10-19"}, {"episode_number": 2, "air_date": null}]}"#)
+            refresh_stale(mut db, s, 86_399)?
+            assert jugularr.store.season(mut db, id, 2)?.is_empty()
+            refresh_stale(mut db, s, 86_400)?
+        }
+        assert [i.available_on.is_some() for i in jugularr.store.season(mut db, id, 2)?] == [true, false]
+    }
+}
+
+test "only the seasons asked for, and trouble at TMDB changes nothing" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let db = bsqlite.Database.open_memory_rw()?
+        defer bsqlite.Database.close(move db)
+        jugularr.store.prepare(mut db)?
+        let s = jugularr.fixtures.settings()
+        let wanted = jugularr.store.Seasons { all: false, numbers: [1] }
+        let id: i64 = 0
+        provide { http.Client.Stub(.empty()) } {
+            // No answer for season 2: asking for it would fail.
+            http.ClientStubCtrl.on_get("/3/tv/5908", 200, SHOW)
+            http.ClientStubCtrl.on_get("/3/tv/5908/season/1", 200, r#"{"episodes": [{"episode_number": 1, "air_date": "1958-10-10"}]}"#)
+            id = save(mut db, fetch_show(s, 5908, wanted)?, 0)?
+            jugularr.store.request_seasons(mut db, id, wanted)?
+        }
+        provide { http.Client.Stub(.empty()) } {
+            http.ClientStubCtrl.on(.Get, .Any, 503, "")
+            refresh_stale(mut db, s, 90_000)?
+        }
+        assert jugularr.store.season(mut db, id, 1)?.len() == 1
+        assert jugularr.store.stale(mut db, 93_599, 5)?.is_empty() && jugularr.store.stale(mut db, 93_600, 5)? == [id]
+    }
+}

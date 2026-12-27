@@ -27,45 +27,76 @@ impl std.Show for Error {
 
 priv const VIDEO: [str; 10] = [".mkv", ".mp4", ".m4v", ".avi", ".mov", ".wmv", ".ts", ".m2ts", ".mpg", ".webm"]
 
-/// The largest video at `path`, which is a folder or the file itself. Samples and extras are smaller.
-pub fn find_video(path: str) -> str needs { std.sys.Fs } fails { Error } {
+pub struct Video { pub path: str, pub size: u64 }
+
+/// The videos at `path`, which is a folder or a file itself, largest first. Never empty.
+pub fn videos(path: str) -> Vec<Video> needs { std.sys.Fs } fails { Error } {
     let top = try { std.sys.Fs.stat(path)? } catch {
         std.sys.IoError { kind: .NotFound, .. } => fail .NotThere { path: path.clone() }
         e => fail .Io { error: e }
     }
     if top.kind is .File {
         if !is_video(path) { fail .NoVideo }
-        return path.clone()
+        return [Video { path: path.clone(), size: top.len }]
     }
-    let found = ""
-    let largest: u64 = 0
+    let found: Vec<Video> = []
     for entry in try { std.fs_ops.walk_dir(path)? } catch { e => fail .Io { error: e } } {
         if entry.is_dir || !is_video(entry.path) { continue }
         let stat = try { std.sys.Fs.lstat(entry.path)? } catch { e => fail .Io { error: e } }
         // A link could lead anywhere.
-        if stat.kind is .File && stat.len > largest {
-            largest = stat.len
-            found = entry.path.clone()
-        }
+        if stat.kind is .File { found.push(Video { path: entry.path.clone(), size: stat.len }) }
     }
     if found.is_empty() { fail .NoVideo }
+    found.sort_by({ (a: Video, b: Video) -> Ordering => b.size.cmp(a.size) })
     found
 }
 
+/// Which episodes a file in the download at `root` holds, going by its name, or by its folder's when
+/// its own says nothing.
+@derive(Copy, Eq, std.Show)
+pub struct Episodes { pub season: u64, pub first: u64, pub last: u64 }
+
+pub fn episodes_in(video: str, root: str) -> Option<Episodes> {
+    let folder = std.path.parent(video) ?? root.clone()
+    for name in [std.path.file_name(video) ?? "", if folder == root { "" } else { std.path.file_name(folder) ?? "" }] {
+        if jugularr.release.parse(name).numbering is .Episodes { season, first, last } {
+            return .Some(Episodes { season, first, last })
+        }
+    }
+    .None
+}
+
 /// A free path in the library for a movie: `Wings (1927) [tmdbid-28966]/Wings (1927) [tmdbid-28966].mkv`.
-/// If that is taken, ` - 2` and so on follow, which Jellyfin shows as versions of one movie.
 pub fn movie_path(s: jugularr.settings.Settings, t: jugularr.Title, video: str) -> str needs { std.sys.Fs } fails { Error } {
-    if !(std.sys.Fs.exists(s.movies_dir) ?? false) { fail .NoLibrary { path: s.movies_dir.clone() } }
-    let name = "${label(t)} [tmdbid-${t.tmdb_id}]"
+    let name = folder_name(t)
+    free_path(s.movies_dir, std.path.join(name, name), video)?
+}
+
+/// A free path in the library for the file of one or more episodes:
+/// `Man with a Camera (1958) [tmdbid-5908]/Season 02/Man with a Camera (1958) S02E03.mkv`.
+pub fn episode_path(s: jugularr.settings.Settings, t: jugularr.Title, e: Episodes, video: str) -> str needs { std.sys.Fs } fails { Error } {
+    let name = "${label(t)} S${two_digits(e.season)}E${two_digits(e.first)}"
+    if e.last > e.first { name.push("-E${two_digits(e.last)}") }
+    free_path(s.shows_dir, std.path.join(folder_name(t), "Season ${two_digits(e.season)}/$name"), video)?
+}
+
+priv fn folder_name(t: jugularr.Title) -> str { "${label(t)} [tmdbid-${t.tmdb_id}]" }
+
+priv fn two_digits(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// `place` in a library, with the ending of `video`. If that is taken, ` - 2` and so on
+/// follow, which Jellyfin shows as versions of one movie.
+priv fn free_path(library: str, place: str, video: str) -> str needs { std.sys.Fs } fails { Error } {
+    if !(std.sys.Fs.exists(library) ?? false) { fail .NoLibrary { path: library.clone() } }
     let dot = std.text.rfind(video, ".") ?? video.len()
     let ending = std.text.ascii_lower_str(video[dot..video.len()].clone())
     let n: u64 = 1
-    let file = "$name$ending"
+    let file = "$place$ending"
     while true {
-        let path = std.path.join(std.path.join(s.movies_dir, name), file)
+        let path = std.path.join(library, file)
         if !(try { std.sys.Fs.exists(path)? } catch { e => fail .Io { error: e } }) { return path }
         n += 1
-        file = "$name - $n$ending"
+        file = "$place - $n$ending"
     }
     fail .NoVideo
 }
