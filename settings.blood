@@ -11,14 +11,17 @@ pub struct Settings {
     @config.Config(key: "DATABASE") pub database: str = "jugularr.db",
     @config.Config(key: "MOVIES_DIR") pub movies_dir: str,
     @config.Config(key: "SHOWS_DIR") pub shows_dir: str,
+    /// The library folders as Jellyfin sees them, if that differs from how we do.
+    @config.Config(key: "JELLYFIN_MOVIES_DIR") pub jellyfin_movies_dir: Option<str>,
+    @config.Config(key: "JELLYFIN_SHOWS_DIR") pub jellyfin_shows_dir: Option<str>,
     /// One folder under its two names: SABnzbd's, and ours.
     @config.Config(key: "SABNZBD_DOWNLOADS_DIR") pub sabnzbd_downloads_dir: Option<str>,
     @config.Config(key: "DOWNLOADS_DIR") pub downloads_dir: Option<str>,
 }
 
-pub const KEYS: [str; 11] = [
+pub const KEYS: [str; 13] = [
     "TMDB_TOKEN", "NZBGEEK_KEY", "SABNZBD_URL", "SABNZBD_KEY", "JELLYFIN_URL", "JELLYFIN_KEY",
-    "DATABASE", "MOVIES_DIR", "SHOWS_DIR", "SABNZBD_DOWNLOADS_DIR", "DOWNLOADS_DIR",
+    "DATABASE", "MOVIES_DIR", "SHOWS_DIR", "JELLYFIN_MOVIES_DIR", "JELLYFIN_SHOWS_DIR", "SABNZBD_DOWNLOADS_DIR", "DOWNLOADS_DIR",
 ]
 
 /// What is wrong with the settings, one line each. Never quotes a value, which might be a key.
@@ -57,15 +60,24 @@ priv fn decode(move loader: config.Loader) -> Settings fails { Error } {
 /// Where a path that SABnzbd reports is found from here.
 pub fn Settings.local_path(s: Settings, reported: str) -> str {
     match (s.sabnzbd_downloads_dir, s.downloads_dir) {
-        (.Some(theirs), .Some(ours)) => {
-            let from = without_slash(theirs)
-            let rest = std.text.strip_prefix(reported, from) ?? return reported.clone()
-            // `/downloads2` isn't inside `/downloads`.
-            if !rest.is_empty() && !rest.starts_with("/") { return reported.clone() }
-            "${without_slash(ours)}$rest"
-        }
+        (.Some(theirs), .Some(ours)) => swap_folder(reported, theirs, ours),
         _ => reported.clone(),
     }
+}
+
+/// How Jellyfin names a path in the library.
+pub fn Settings.jellyfin_path(s: Settings, path: str) -> str {
+    let movie = swap_folder(path, s.movies_dir, s.jellyfin_movies_dir ?? s.movies_dir)
+    if movie != path { return movie }
+    swap_folder(path, s.shows_dir, s.jellyfin_shows_dir ?? s.shows_dir)
+}
+
+/// `path` with the folder `from` at its front replaced by `to`. Unchanged if it isn't in there.
+priv fn swap_folder(path: str, from: str, to: str) -> str {
+    let rest = std.text.strip_prefix(path, without_slash(from)) ?? return path.clone()
+    // `/downloads2` isn't inside `/downloads`.
+    if !rest.is_empty() && !rest.starts_with("/") { return path.clone() }
+    "${without_slash(to)}$rest"
 }
 
 priv fn need_text(mut problems: Vec<str>, key: str, value: str) {

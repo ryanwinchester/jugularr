@@ -5,9 +5,29 @@ pub const SERVICE: str = "Jellyfin"
 /// Tells Jellyfin that something new is at `path`, so it scans that and not the whole library.
 /// `path` has to be the one Jellyfin sees.
 pub fn announce(s: jugularr.settings.Settings, path: str) needs { http.Client } fails { jugularr.api.Error } {
-    let request = http.ClientRequest.post("${s.jellyfin_url}/Library/Media/Updated")
-        .with_json(Announcement { updates: [Update { path: path.clone(), kind: "Created" }] })
+    let .Some(library) = library_of(s, path)? else {
+        fail .Refused { service: SERVICE.clone(), detail: "none of its libraries holds $path" }
+    }
+    let items = http.ClientRequest.get("${s.jellyfin_url}/Items?parentId=$library&recursive=true&limit=1")
+    let known: Items = jugularr.api.fetch_json(SERVICE, authorized(s, move items)?)?
+    // It doesn't take in the folder of an empty library, and then drops news about it without a word.
+    let request = if known.total == 0 { http.ClientRequest.post("${s.jellyfin_url}/Library/Refresh") } else {
+        http.ClientRequest.post("${s.jellyfin_url}/Library/Media/Updated")
+            .with_json(Announcement { updates: [Update { path: path.clone(), kind: "Created" }] })
+    }
     let _ = jugularr.api.fetch(SERVICE, authorized(s, move request)?)?
+}
+
+/// The id of the library that `path` is in.
+pub fn library_of(s: jugularr.settings.Settings, path: str) -> Option<str> needs { http.Client } fails { jugularr.api.Error } {
+    let request = http.ClientRequest.get("${s.jellyfin_url}/Library/VirtualFolders")
+    let libraries: Vec<Library> = jugularr.api.fetch_json(SERVICE, authorized(s, move request)?)?
+    for library in libraries {
+        for folder in library.locations {
+            if path == folder || path.starts_with("$folder/") { return .Some(library.id.clone()) }
+        }
+    }
+    .None
 }
 
 /// Jellyfin's version, which also proves the address and key.
@@ -28,4 +48,6 @@ priv fn authorized(s: jugularr.settings.Settings, move request: http.ClientReque
 
 @derive(std.Json) priv struct Announcement { @std.Json(rename: "Updates") updates: Vec<Update> }
 @derive(std.Json) priv struct Update { @std.Json(rename: "Path") path: str, @std.Json(rename: "UpdateType") kind: str }
+@derive(std.Json) priv struct Library { @std.Json(rename: "ItemId") id: str, @std.Json(rename: "Locations") locations: Vec<str> }
+@derive(std.Json, Copy) priv struct Items { @std.Json(rename: "TotalRecordCount") total: u64 }
 @derive(std.Json) priv struct Info { @std.Json(rename: "Version") version: str }

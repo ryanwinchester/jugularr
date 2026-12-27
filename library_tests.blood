@@ -1,0 +1,75 @@
+namespace jugularr.library
+
+priv fn movie(name: str) -> jugularr.store.Title {
+    jugularr.store.Title {
+        kind: .Movie, tmdb_id: 7, imdb_id: .None, tvdb_id: .None, name: name.clone(), aliases: [], year: .Some(1927), language: "en",
+    }
+}
+
+test "names are safe on any disk" {
+    for row in [
+        ("Wings", "Wings (1927)")
+        ("Mission: Impossible", "Mission - Impossible (1927)")
+        ("Face/Off", "Face-Off (1927)")
+        ("What If...?", "What If (1927)")
+        ("../../etc", "-..-etc (1927)")
+        ("Amélie", "Amélie (1927)")
+        ("???", "Untitled (1927)")
+        ("a\nb\"c\"", "abc (1927)")
+    ] { assert label(movie(row.0)) == row.1 }
+    let long = ""
+    for _ in 0..200 { long.push("é") }
+    assert label(movie(long)).len() < 200
+}
+
+test "the largest video wins, and links don't count" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/d/Wings/Sample")?
+        std.sys.write_text("/d/Wings/Sample/sample.mkv", "xx")?
+        std.sys.write_text("/d/Wings/readme.txt", "much longer than any video here")?
+        std.sys.write_text("/d/Wings/wings.MKV", "xxxxxxxx")?
+        assert find_video("/d/Wings")? == "/d/Wings/wings.MKV"
+        assert find_video("/d/Wings/wings.MKV")? == "/d/Wings/wings.MKV"
+        std.sys.Fs.make_dir_all("/d/Empty")?
+        assert (try { let _ = find_video("/d/Empty")?; "" } catch { e => "$e" }) == "there is no video in it"
+        assert (try { let _ = find_video("/d/Gone")?; "" } catch { e => "$e" }).starts_with("nothing at /d/Gone")
+    }
+}
+
+test "an unmounted library is an error, and a taken name is stepped around" {
+    provide { std.sys.MemFs } {
+        let s = jugularr.settings.sample()
+        assert (try { let _ = movie_path(s, movie("Wings"), "/d/x.MKV")?; "" } catch { e => "$e" }) == "the library folder /media/movies doesn't exist"
+        std.sys.Fs.make_dir_all("/media/movies")?
+        let first = movie_path(s, movie("Wings"), "/d/x.MKV")?
+        assert first == "/media/movies/Wings (1927) [tmdbid-7]/Wings (1927) [tmdbid-7].mkv"
+        std.sys.Fs.make_dir_all(std.path.parent(first)?)?
+        std.sys.write_text(first, "theirs")?
+        assert movie_path(s, movie("Wings"), "/d/x.MKV")? == "/media/movies/Wings (1927) [tmdbid-7]/Wings (1927) [tmdbid-7] - 2.mkv"
+    }
+}
+
+test "moving never replaces a file" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("jugularr")?
+        defer std.r#test.TempDir.close(move dir)?
+        let from = dir.join("a.mkv")?
+        let to = dir.join("library/film/b.mkv")?
+        std.sys.write_text(from, "ours")?
+        move_video(from, to)?
+        assert !std.sys.Fs.exists(from)?
+        assert std.sys.Fs.read_text(to)? == "ours"
+        std.sys.write_text(from, "again")?
+        let refused = try { move_video(from, to)?; false } catch { e => e.kind is .Exists }
+        assert refused
+        assert std.sys.Fs.read_text(to)? == "ours" && std.sys.Fs.read_text(from)? == "again"
+        // What a killed copy left behind goes, and nothing else does.
+        std.sys.write_text(dir.join(".c.mkv.blood-tmp-1-2")?, "half")?
+        std.sys.write_text(dir.join(".c.srt")?, "theirs")?
+        let other = dir.join("c.mkv")?
+        copy_video(from, other)?
+        assert std.sys.Fs.read_text(other)? == "again"
+        assert !std.sys.Fs.exists(dir.join(".c.mkv.blood-tmp-1-2")?)? && std.sys.Fs.exists(dir.join(".c.srt")?)?
+        assert try { copy_video(from, to)?; false } catch { e => e.kind is .Exists }
+    }
+}

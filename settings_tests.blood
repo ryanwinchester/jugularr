@@ -18,7 +18,7 @@ pub fn sample() -> Settings {
         sabnzbd_url: "http://sab:8080", sabnzbd_key: std.Redacted.new("sab-secret"),
         jellyfin_url: "https://jellyfin.local", jellyfin_key: std.Redacted.new("jelly-secret"),
         database: "jugularr.db", movies_dir: "/media/movies", shows_dir: "/media/shows",
-        sabnzbd_downloads_dir: .None, downloads_dir: .None,
+        jellyfin_movies_dir: .None, jellyfin_shows_dir: .None, sabnzbd_downloads_dir: .None, downloads_dir: .None,
     }
 }
 
@@ -61,4 +61,12 @@ test "SABnzbd's paths become ours" {
     assert s.local_path("/downloads/complete/Wings") == "/data/usenet/complete/Wings"
     assert s.local_path("/downloads") == "/data/usenet"
     assert s.local_path("/downloads2/Wings") == "/downloads2/Wings"
+}
+
+test "our library paths become Jellyfin's" {
+    let s = sample()
+    assert s.jellyfin_path("/media/movies/Wings/Wings.mkv") == "/media/movies/Wings/Wings.mkv"
+    s.jellyfin_movies_dir = .Some("/films/")
+    assert s.jellyfin_path("/media/movies/Wings/Wings.mkv") == "/films/Wings/Wings.mkv"
+    assert s.jellyfin_path("/media/shows/X/X.mkv") == "/media/shows/X/X.mkv"
 }

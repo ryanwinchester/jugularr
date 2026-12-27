@@ -35,6 +35,16 @@ pub struct Download {
     /// SABnzbd's id for it. `None` if we stopped between saving the download and hearing back, in
     /// which case SABnzbd may or may not have it.
     pub job_id: Option<str>,
+    /// Seconds since 1970.
+    pub started_at: i64,
+}
+
+/// An item a download is meant to bring.
+@derive(Eq, std.Show)
+pub struct Part {
+    pub item_id: i64,
+    /// The file that is moving into the library and where to, saved before it moves.
+    pub moving: Option<(str, str)>,
 }
 
 /// An item is no longer up for grabs: it's already downloading, or in the library.
@@ -84,6 +94,8 @@ priv const MIGRATIONS: [str; 1] = ["""
     CREATE TABLE download_item (
         download_id INTEGER NOT NULL REFERENCES download (id) ON DELETE CASCADE,
         item_id INTEGER NOT NULL REFERENCES item (id) ON DELETE CASCADE,
+        source TEXT,
+        target TEXT,
         PRIMARY KEY (download_id, item_id)
     ) STRICT;
 """]
@@ -96,7 +108,9 @@ pub fn open(path: str) -> bsqlite.Database needs { std.sys.Fs, std.sys.Random } 
     db
 }
 
-priv fn prepare(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+pub fn prepare(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    // The command line and the running app may both be writing.
+    db.set_busy_timeout(std.time.seconds(10))
     let _ = db.exec("PRAGMA journal_mode = WAL")?
     let _ = db.exec("PRAGMA foreign_keys = ON")?
     let version = int(db.query("PRAGMA user_version")?, 0, 0)?.to_u64()
@@ -223,15 +237,69 @@ pub fn set_job(mut db: bsqlite.Database, download_id: i64, job_id: str) needs { 
 
 /// Downloads that haven't been imported or given up on.
 pub fn open_downloads(mut db: bsqlite.Database) -> Vec<Download> needs { std.sys.Fs } fails { bsqlite.Error } {
-    let rows = db.query("SELECT id, title_id, guid, name, job_id FROM download WHERE state = 'open' ORDER BY id")?
+    let rows = db.query("SELECT id, title_id, guid, name, job_id, started_at FROM download WHERE state = 'open' ORDER BY id")?
     let downloads: Vec<Download> = []
     for i in 0..rows.len() {
         downloads.push(Download {
             id: int(rows, i, 0)?, title_id: int(rows, i, 1)?, guid: text(rows, i, 2)?, name: text(rows, i, 3)?,
-            job_id: maybe_text(rows, i, 4),
+            job_id: maybe_text(rows, i, 4), started_at: int(rows, i, 5)?,
         })
     }
     downloads
+}
+
+/// Whether any download, open or not, is this SABnzbd job.
+pub fn knows_job(mut db: bsqlite.Database, job_id: str) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    !db.query_params("SELECT 1 FROM download WHERE job_id = ?", [text_of(job_id)])?.is_empty()
+}
+
+pub fn parts(mut db: bsqlite.Database, download_id: i64) -> Vec<Part> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = db.query_params(
+        "SELECT item_id, source, target FROM download_item WHERE download_id = ? ORDER BY item_id",
+        [bsqlite.OwnedVal.Int(download_id)],
+    )?
+    let parts: Vec<Part> = []
+    for i in 0..rows.len() {
+        let moving: Option<(str, str)> = match (maybe_text(rows, i, 1), maybe_text(rows, i, 2)) {
+            (.Some(source), .Some(target)) => .Some((source.clone(), target.clone())),
+            _ => .None,
+        }
+        parts.push(Part { item_id: int(rows, i, 0)?, moving })
+    }
+    parts
+}
+
+pub fn set_moving(mut db: bsqlite.Database, download_id: i64, item_id: i64, source: str, target: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec_params(
+        "UPDATE download_item SET source = ?, target = ? WHERE download_id = ? AND item_id = ?",
+        [text_of(source), text_of(target), bsqlite.OwnedVal.Int(download_id), bsqlite.OwnedVal.Int(item_id)],
+    )?
+}
+
+/// One line of the overview: a title, how its items are doing, and why its last download failed.
+pub struct Progress {
+    pub title: Title,
+    pub state: str,
+    pub items: u64,
+    pub last_failure: Option<str>,
+}
+
+pub fn overview(mut db: bsqlite.Database) -> Vec<Progress> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = db.query("""
+        SELECT title_id, state, count(*) FROM item GROUP BY title_id, state ORDER BY title_id, state
+    """)?
+    let all: Vec<Progress> = []
+    for i in 0..rows.len() {
+        let id = int(rows, i, 0)?
+        let failed = db.query_params(
+            "SELECT reason FROM download WHERE title_id = ? AND state = 'failed' ORDER BY id DESC LIMIT 1",
+            [bsqlite.OwnedVal.Int(id)],
+        )?
+        let found = title(mut db, id)?
+        let .Some(t) = found else { continue }
+        all.push(Progress { title: t, state: text(rows, i, 1)?, items: count(rows, i, 2)?, last_failure: maybe_text(failed, 0, 0) })
+    }
+    all
 }
 
 /// Every release tried for a title, so that none is tried twice.
@@ -268,7 +336,7 @@ priv fn close_download(mut tx: bsqlite.Database, id: i64, state: str, move reaso
     // Closed before: its items may belong to another download by now.
     if closed == 0 { return }
     let _ = tx.exec_params("""
-        UPDATE item SET state = 'wanted', search_after = 0
+        UPDATE item SET state = 'wanted'
         WHERE state = 'grabbed' AND id IN (SELECT item_id FROM download_item WHERE download_id = ?)
     """, [bsqlite.OwnedVal.Int(id)])?
 }

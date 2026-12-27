@@ -181,12 +181,24 @@ test "sabnzbd: our category has to exist" {
     }
 }
 
-test "jellyfin: version and announcements" {
+test "jellyfin: version" {
     provide { http.Client.Stub(.empty()) } {
         http.ClientStubCtrl.on_get("/System/Info", 200, r#"{"Version": "12.4.0", "ServerName": "x"}"#)
-        http.ClientStubCtrl.on_post("/Library/Media/Updated", 204, "")
         assert jugularr.jellyfin.version(sample())? == "12.4.0"
-        jugularr.jellyfin.announce(sample(), "/media/movies/Wings (1927)")?
+    }
+}
+
+test "jellyfin: news of a file, or a scan if its library is still empty" {
+    // Only the request that should be made gets an answer.
+    for row in [(0u64, "/Library/Refresh"), (3, "/Library/Media/Updated")] {
+        provide { http.Client.Stub(.empty()) } {
+            http.ClientStubCtrl.on_get("/Library/VirtualFolders", 200, r#"[{"Name": "Old", "ItemId": "a1", "Locations": ["/media/mov"]},
+                {"Name": "Movies", "ItemId": "b2", "Locations": ["/more", "/media/movies"]}]"#)
+            http.ClientStubCtrl.on(.Get, .Target { target: "/Items?parentId=b2&recursive=true&limit=1" }, 200, "{\"Items\": [], \"TotalRecordCount\": ${row.0}}")
+            http.ClientStubCtrl.on_post(row.1, 204, "")
+            jugularr.jellyfin.announce(sample(), "/media/movies/Wings (1927)/Wings (1927).mkv")?
+            assert shown(try { jugularr.jellyfin.announce(sample(), "/elsewhere/x.mkv")? }) == "Jellyfin refused: none of its libraries holds /elsewhere/x.mkv"
+        }
     }
 }
 
@@ -211,6 +223,6 @@ test "no client error carries a key" {
     }
     assert calls == [
         "TMDB can't be reached: connection lost", "NZBGeek can't be reached: connection lost"
-        "SABnzbd can't be reached: connection lost", "Jellyfin can't be reached: the address isn't valid"
+        "SABnzbd can't be reached: connection lost", "Jellyfin can't be reached: connection lost"
     ]
 }

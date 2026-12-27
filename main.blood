@@ -1,26 +1,65 @@
 namespace jugularr
 
 priv const USAGE: str = """
-usage: jugularr check    try every service and folder in .env
+usage: jugularr check               try every service and folder in .env
+       jugularr search WORDS        find a movie or show, and its id
+       jugularr request movie ID    add a movie to look for
+       jugularr status              show how every request is doing
+       jugularr run                 search, download and import until stopped
 
 """
 
-pub fn main() -> u8 fails { std.sys.IoError } {
+pub fn main() -> u8 {
     // The addresses all come from our own code or .env, and SABnzbd and Jellyfin are usually on the
     // home network without HTTPS.
     let reach = http.ClientFetchConfig { allow_http: true, allow_private_ips: true }
     provide { std.sys.Host, http.DnsLookup, http.ClientFetch(reach) } {
-        let args = std.os.args()
-        if args.len() != 1 || args[0] != "check" {
-            std.sys.Stdio.eprintln(USAGE.trim())
-            return 2
-        }
-        let settings = try { jugularr.settings.load(".env")? } catch {
+        try { act(std.os.args())? } catch {
             jugularr.settings.Error { problems } => {
                 for problem in problems { std.sys.Stdio.eprintln(problem) }
-                return 1
+                1
             }
+            jugularr.commands.Stopped { why } => { std.sys.Stdio.eprintln(why); 1 }
         }
-        if jugularr.check.run(settings)? { 0 } else { 1 }
     }
+}
+
+/// Carries out one command and returns the exit status.
+priv fn act(args: Vec<str>) -> u8 needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { jugularr.settings.Error, jugularr.commands.Stopped } {
+    let command = if args.is_empty() { "" } else { args[0].clone() }
+    let id = if command == "request" && args.len() == 3 && args[1] == "movie" { std.num.parse_u64(args[2]) ?? 0 } else { 0 }
+    let good = match command {
+        "check" | "status" | "run" => args.len() == 1
+        "search" => args.len() > 1
+        "request" => id > 0
+        _ => false
+    }
+    if !good {
+        std.sys.Stdio.eprintln(USAGE.trim())
+        return 2
+    }
+    let s = jugularr.settings.load(".env")?
+    if command == "check" { return if jugularr.commands.unwrap(try { jugularr.check.run(s)? })? { 0 } else { 1 } }
+    if command == "search" {
+        jugularr.commands.search(s, std.text.join(args.slice(1, args.len()), " "))?
+        return 0
+    }
+    let db = try { jugularr.store.open(s.database)? } catch {
+        std.os.Errno { .. } => fail jugularr.commands.Stopped { why: "can't open the database at ${s.database}" }
+        e => fail jugularr.commands.Stopped { why: "database at ${s.database}: $e" }
+    }
+    defer bsqlite.Database.close(move db)
+    if command == "status" { jugularr.commands.status(mut db)? }
+    if command == "request" { jugularr.commands.request_movie(mut db, s, id, std.time.utc(std.sys.Clock.wall()).date)? }
+    if command == "run" {
+        // Two of them would send everything twice.
+        let held = try { std.sys.Fs.try_lock_path(s.database)? } catch { e => fail jugularr.commands.Stopped { why: "$e" } }
+        let .Some(lock) = held else {
+            std.sys.Stdio.eprintln("jugularr is already running on ${s.database}")
+            return 1
+        }
+        defer std.sys.Fs.Lock.release(move lock)
+        jugularr.commands.unwrap(try { jugularr.commands.run(mut db, s)? })?
+    }
+    0
 }

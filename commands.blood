@@ -1,0 +1,62 @@
+namespace jugularr.commands
+
+/// Why a command ended early, ready to print.
+pub struct Stopped { pub why: str }
+
+/// Unwraps a result, turning any error into its message.
+pub fn unwrap<T, E: std.Show>(move result: std.Result<T, E>) -> T fails { Stopped } {
+    match result { .Ok(value) => value, .Err(e) => fail Stopped { why: "$e" } }
+}
+
+/// Prints what TMDB finds, with the ids that `request` takes.
+pub fn search(s: jugularr.settings.Settings, words: str) needs { http.Client, std.sys.Stdio } fails { Stopped } {
+    for hit in unwrap(try { jugularr.tmdb.search(s, words)? })? {
+        let kind = match hit.kind { .Movie => "movie", .Show => "show " }
+        let year = if hit.year is .Some(y) { " ($y)" } else { "" }
+        print("$kind ${hit.id}  ${hit.title}$year")?
+    }
+}
+
+/// Adds a movie to look for. `run` does the rest.
+pub fn request_movie(mut db: bsqlite.Database, s: jugularr.settings.Settings, id: u64, today: std.time.Date) needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { Stopped } {
+    let m = unwrap(try { jugularr.tmdb.movie(s, id)? })?
+    let title = jugularr.store.Title {
+        kind: .Movie, tmdb_id: m.id, imdb_id: m.imdb_id.clone(), tvdb_id: .None, name: m.title.clone(),
+        aliases: m.aliases.clone(), year: m.year, language: m.language.clone(),
+    }
+    let _ = unwrap(try {
+        let title_id = jugularr.store.save_title(mut db, title)?
+        jugularr.store.save_item(mut db, title_id, 0, 0, m.title, m.minutes, m.available_on)?
+    })?
+    let when = match m.available_on {
+        .Some(date) if date > today => "will be looked for from ${std.time.format_date(date)}"
+        .Some(_) => "will be looked for"
+        .None => "has no release date yet"
+    }
+    print("${jugularr.library.label(title)} $when")?
+}
+
+/// Prints every title and how it is doing.
+pub fn status(mut db: bsqlite.Database) needs { std.sys.Fs, std.sys.Stdio } fails { Stopped } {
+    for p in unwrap(try { jugularr.store.overview(mut db)? })? {
+        let note = if p.state == "wanted" && p.last_failure is .Some(why) { "; last try failed: $why" } else { "" }
+        print("${jugularr.library.label(p.title)}: ${p.state}$note")?
+    }
+}
+
+/// Searches, downloads and imports until it is stopped, which may be at any moment.
+pub fn run(mut db: bsqlite.Database, s: jugularr.settings.Settings) needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error } {
+    let quiet_until: i64 = 0
+    while true {
+        let wall = std.sys.Clock.wall()
+        let now = wall.ns / 1_000_000_000
+        jugularr.pipeline.settle(mut db, s, now)?
+        let _ = jugularr.store.release(mut db, std.time.utc(wall).date)?
+        if now >= quiet_until { quiet_until = jugularr.pipeline.search(mut db, s, jugularr.rank.Profile.default(), now)? }
+        std.sys.Clock.sleep(std.time.seconds(15))
+    }
+}
+
+priv fn print(line: str) needs { std.sys.Stdio } fails { Stopped } {
+    unwrap(try { std.sys.Stdio.write_out("$line\n")? })?
+}

@@ -1,0 +1,172 @@
+namespace jugularr.pipeline
+
+// Every step here may be the last before the process dies. What matters is saved before it is acted
+// on, and `settle` works out from the database, SABnzbd and the disk how far things got.
+
+/// How long SABnzbd may refuse a download, or not know one it accepted, before we give up on it. Time
+/// in which it can't be reached at all doesn't count against a download it has.
+priv const GRACE_S: i64 = 300
+
+/// After this many releases of one title, each further failure also waits before the next search. If
+/// they all fail the cause is likely elsewhere, such as NZBGeek's daily limit.
+priv const QUICK_TRIES: u64 = 3
+
+/// Moves every open download along: sends it if it wasn't, imports it if it's done, and gives up on it
+/// if it failed.
+pub fn settle(mut db: bsqlite.Database, s: jugularr.settings.Settings, now: i64) needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error } {
+    let downloads = jugularr.store.open_downloads(mut db)?
+    if downloads.is_empty() { return }
+    let jobs = try { jugularr.sabnzbd.jobs(s)? } catch { e => { say("$e"); return } }
+    for d in downloads {
+        let found = find_job(mut db, d, jobs)?
+        let .Some(job) = found else {
+            if d.job_id.is_none() {
+                if !send(mut db, s, d)? && now - d.started_at > GRACE_S { give_up(mut db, d, "SABnzbd won't take it")? }
+            } else if now - d.started_at > GRACE_S {
+                give_up(mut db, d, "SABnzbd no longer has it")?
+            }
+            continue
+        }
+        if d.job_id.is_none() { jugularr.store.set_job(mut db, d.id, job.id)? }
+        match job.state {
+            .Active { .. } => {}
+            .Failed { reason } => { give_up(mut db, d, reason)? }
+            .Completed { path } => { bring_in(mut db, s, d, s.local_path(path))? }
+        }
+    }
+}
+
+/// Searches for what is due and sends the best release of each to SABnzbd. Returns the time before
+/// which not to search again: `now`, unless NZBGeek is in trouble or had enough of us.
+pub fn search(mut db: bsqlite.Database, s: jugularr.settings.Settings, profile: jugularr.rank.Profile, now: i64) -> i64 needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error } {
+    for item in jugularr.store.due(mut db, now)? {
+        let found = jugularr.store.title(mut db, item.title_id)?
+        let .Some(title) = found else { continue }
+        // Shows come in step 4.
+        if title.kind is .Show { continue }
+        let label = jugularr.library.label(title)
+        let candidates = try { find_movie(s, title)? } catch {
+            jugularr.api.Error.Limited { service } => {
+                say("$service says too many requests; waiting an hour")
+                return now + 3600
+            }
+            e => {
+                say("$label: $e")
+                if e is .Missing { .. } | .Refused { .. } {
+                    jugularr.store.put_off(mut db, item, now)?
+                    continue
+                }
+                return now + 300
+            }
+        }
+        let tried = jugularr.store.tried(mut db, item.title_id)?
+        candidates.retain({ c => !tried.contains(c.guid) })
+        let count = candidates.len()
+        let wanted = jugularr.rank.Wanted {
+            titles: names(title), year: title.year, item: .Movie, minutes: item.minutes, language: title.language.clone(),
+        }
+        let ranked = jugularr.rank.rank(move candidates, wanted, profile)
+        if ranked.is_empty() || ranked[0].refusal.is_some() {
+            say("$label: nothing suitable among $count releases")
+            jugularr.store.put_off(mut db, item, now)?
+            continue
+        }
+        let best: view jugularr.rank.Candidate = ranked[0].candidate
+        if tried.len() >= QUICK_TRIES { jugularr.store.put_off(mut db, item, now)? }
+        let id = try { jugularr.store.start_download(mut db, item.title_id, [item.id], best.guid, best.name, now)? } catch {
+            jugularr.store.Taken {} => continue
+            _ => ?
+        }
+        say("$label: grabbing ${best.name}")
+        let _ = send(mut db, s, jugularr.store.Download {
+            id, title_id: item.title_id, guid: best.guid.clone(), name: best.name.clone(), job_id: .None, started_at: now,
+        })?
+    }
+    now
+}
+
+priv fn find_movie(s: jugularr.settings.Settings, t: jugularr.store.Title) -> Vec<jugularr.rank.Candidate> needs { http.Client } fails { jugularr.api.Error } {
+    if t.imdb_id is .Some(id) { return jugularr.nzbgeek.movie(s, id)? }
+    let words = t.name.clone()
+    if t.year is .Some(y) { words.push(" $y") }
+    jugularr.nzbgeek.named(s, words)?
+}
+
+priv fn names(t: jugularr.store.Title) -> Vec<str> {
+    let all: Vec<str> = [t.name.clone()]
+    for alias in t.aliases { all.push(alias.clone()) }
+    all
+}
+
+/// The SABnzbd job of a download. One we never heard back about is looked for by name, among the jobs
+/// no other download has: an earlier try may have had the same name.
+priv fn find_job(mut db: bsqlite.Database, d: jugularr.store.Download, jobs: Vec<jugularr.sabnzbd.Job>) -> Option<jugularr.sabnzbd.Job> needs { std.sys.Fs } fails { bsqlite.Error } {
+    for job in jobs {
+        if d.job_id is .Some(id) {
+            if job.id == id { return .Some(job.clone()) }
+        } else if jugularr.release.title_key(job.name) == jugularr.release.title_key(d.name) && !jugularr.store.knows_job(mut db, job.id)? {
+            return .Some(job.clone())
+        }
+    }
+    .None
+}
+
+/// Hands a download to SABnzbd. If that fails it stays open, and the next `settle` first checks
+/// whether SABnzbd got it after all. Returns whether it was taken.
+priv fn send(mut db: bsqlite.Database, s: jugularr.settings.Settings, d: jugularr.store.Download) -> bool needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error } {
+    let sent = try { jugularr.sabnzbd.add(s, jugularr.nzbgeek.nzb_url(s, d.guid), d.name)? } catch {
+        e => { say("${d.name}: $e"); return false }
+    }
+    jugularr.store.set_job(mut db, d.id, sent)?
+    true
+}
+
+priv fn give_up(mut db: bsqlite.Database, d: jugularr.store.Download, reason: str) needs { std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error } {
+    say("${d.name}: failed, $reason")
+    jugularr.store.fail_download(mut db, d.id, reason)?
+}
+
+/// Moves a finished download into the library. Trouble with folders leaves it open to try again.
+priv fn bring_in(mut db: bsqlite.Database, s: jugularr.settings.Settings, d: jugularr.store.Download, path: str) needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error } {
+    let found = jugularr.store.title(mut db, d.title_id)?
+    let .Some(title) = found else { return }
+    let files: Vec<(i64, str)> = []
+    for part in jugularr.store.parts(mut db, d.id)? {
+        let done = finished_before(part)
+        let target = if done is .Some(t) { t } else {
+            let plan = try {
+                let video = jugularr.library.find_video(path)?
+                let target = jugularr.library.movie_path(s, title, video)?
+                (video, target)
+            } catch {
+                jugularr.library.Error.NoVideo => { give_up(mut db, d, "there is no video in it")?; return }
+                e => { say("${d.name}: $e"); return }
+            }
+            jugularr.store.set_moving(mut db, d.id, part.item_id, plan.0, plan.1)?
+            try { jugularr.library.move_video(plan.0, plan.1)? } catch { e => { say("${d.name}: $e"); return } }
+            plan.1
+        }
+        files.push((part.item_id, target))
+    }
+    // Before the download is closed, so that a restart in between announces it again, not never.
+    for file in files {
+        say("${jugularr.library.label(title)}: in the library at ${file.1}")
+        // Jellyfin also looks for itself now and then, so this isn't worth holding things up for.
+        try { jugularr.jellyfin.announce(s, s.jellyfin_path(file.1))? } catch { e => { say("$e") } }
+    }
+    jugularr.store.finish_download(mut db, d.id, files)?
+}
+
+/// The file an earlier run put in place before it stopped, if it got that far.
+priv fn finished_before(part: jugularr.store.Part) -> Option<str> needs { std.sys.Fs } {
+    let .Some(moving) = part.moving else { return .None }
+    let there = std.sys.Fs.stat(moving.1) ?? return .None
+    // Moving ends with removing the source, so without one it was finished.
+    let source = std.sys.Fs.stat(moving.0) ?? return .Some(moving.1.clone())
+    // Files only appear in the library whole. One of another size was put there by someone else.
+    if source.len != there.len { return .None }
+    std.sys.Fs.remove(moving.0) ?? ()
+    .Some(moving.1.clone())
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }

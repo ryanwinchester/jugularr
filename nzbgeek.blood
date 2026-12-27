@@ -9,6 +9,11 @@ pub fn movie(s: jugularr.settings.Settings, imdb_id: str) -> Vec<jugularr.rank.C
     find(s, "movie", [("imdbid", digits)])?
 }
 
+/// Releases with these words in their name, for a movie IMDb doesn't have.
+pub fn named(s: jugularr.settings.Settings, words: str) -> Vec<jugularr.rank.Candidate> needs { http.Client } fails { jugularr.api.Error } {
+    find(s, "search", [("q", words.clone()), ("cat", "2000")])?
+}
+
 /// Releases that hold one episode. Season packs come from [[season]].
 pub fn episode(s: jugularr.settings.Settings, tvdb_id: u64, season: u64, episode: u64) -> Vec<jugularr.rank.Candidate> needs { http.Client } fails { jugularr.api.Error } {
     find(s, "tvsearch", [("tvdbid", "$tvdb_id"), ("season", "$season"), ("ep", "$episode")])?

@@ -12,3 +12,4 @@
 *.db-journal
 *.db-shm
 *.db-wal
+.*.db.lock

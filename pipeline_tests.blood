@@ -1,0 +1,220 @@
+namespace jugularr.pipeline
+
+// One movie against stubbed services and a disk in memory. Each test stops the app at another moment
+// and checks that starting it again ends with one download and one file.
+
+priv const NAME: str = "Wings.1927.1080p.BluRay.x264-GRP"
+priv const HOME: str = "/media/movies/Wings (1927) [tmdbid-28966]/Wings (1927) [tmdbid-28966].mkv"
+priv const FOLDER: str = "/downloads/complete/Wings"
+
+/// A database that wants Wings, and a disk with an empty library.
+priv fn wanting() -> bsqlite.Database needs { std.sys.Fs } fails { bsqlite.Error, std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/media/movies")?
+    let db = bsqlite.Database.open_memory_rw()?
+    errdefer bsqlite.Database.close(move db)
+    jugularr.store.prepare(mut db)?
+    let id = jugularr.store.save_title(mut db, jugularr.store.Title {
+        kind: .Movie, tmdb_id: 28966, imdb_id: .Some("tt0018578"), tvdb_id: .None, name: "Wings",
+        aliases: [], year: .Some(1927), language: "en",
+    })?
+    let _ = jugularr.store.save_item(mut db, id, 0, 0, "Wings", 155, .Some(std.time.parse_date("1927-09-18") ?? fail .Mismatch))?
+    let _ = jugularr.store.release(mut db, std.time.parse_date("1928-01-01") ?? fail .Mismatch)?
+    db
+}
+
+/// NZBGeek's ids have no dots.
+priv fn id_of(name: str) -> str { "id-${name.replace(".", "-")}" }
+
+priv fn feed(names: [str]) -> str {
+    let items = ""
+    for name in names {
+        items.push("<item><title>$name</title><guid>${id_of(name)}</guid><newznab:attr name=\"size\" value=\"8000000000\"/></item>")
+    }
+    "<rss><channel>$items</channel></rss>"
+}
+
+/// SABnzbd with the given queue and history slots, which takes anything as `job-1`.
+priv fn sabnzbd(queue: str, history: str) needs { http.ClientStubCtrl } {
+    http.ClientStubCtrl.on(.Get, .Target { target: "/api?output=json&apikey=sab-secret&mode=queue&cat=jugularr" }, 200, "{\"queue\": {\"slots\": [$queue]}}")
+    http.ClientStubCtrl.on(.Get, .Target { target: "/api?output=json&apikey=sab-secret&mode=history&cat=jugularr&limit=500" }, 200, "{\"history\": {\"slots\": [$history]}}")
+}
+
+priv fn done(id: str) -> str {
+    "{\"nzo_id\": \"$id\", \"name\": \"$NAME\", \"status\": \"Completed\", \"storage\": \"$FOLDER\", \"fail_message\": \"\"}"
+}
+
+priv fn put_download() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$FOLDER/Sample")?
+    std.sys.write_text("$FOLDER/Sample/sample.mkv", "small")?
+    std.sys.write_text("$FOLDER/abc123.mkv", "the whole film")?
+}
+
+/// Starts a download without telling SABnzbd, as if the app died right there.
+priv fn claim(mut db: bsqlite.Database, now: i64) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let item = jugularr.store.due(mut db, now)?[0].clone()
+    jugularr.store.start_download(mut db, item.title_id, [item.id], id_of(NAME), NAME, now) catch {
+        jugularr.store.Taken {} => fail bsqlite.Error.Mismatch
+        _ => ?
+    }
+}
+
+/// How the movie is doing, and how many files its folder has.
+priv fn outcome(mut db: bsqlite.Database) -> (str, u64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let files = std.sys.Fs.list(std.path.parent(HOME) ?? "") ?? []
+    (jugularr.store.overview(mut db)?[0].state.clone(), files.len())
+}
+
+test "a movie goes from wanted to the library" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let db = wanting()?
+        defer bsqlite.Database.close(move db)
+        let s = jugularr.settings.sample()
+        provide { http.Client.Stub(.empty()) } {
+            http.ClientStubCtrl.on(.Get, .Target { target: "/api?t=movie&imdbid=0018578&limit=100&apikey=geek-secret" }, 200, feed(["Wings.1927.720p.BluRay.x264-GRP", NAME]))
+            http.ClientStubCtrl.on(.Get, .Any, 200, r#"{"status": true, "nzo_ids": ["job-1"]}"#)
+            assert search(mut db, s, jugularr.rank.Profile.default(), 1000)? == 1000
+        }
+        let open = jugularr.store.open_downloads(mut db)?
+        assert open.len() == 1 && open[0].name == NAME && open[0].job_id == .Some("job-1")
+        put_download()?
+        provide { http.Client.Stub(.empty()) } {
+            sabnzbd("", done("job-1"))
+            http.ClientStubCtrl.on_post("/Library/Media/Updated", 204, "")
+            settle(mut db, s, 1010)?
+            settle(mut db, s, 1020)?
+        }
+        assert outcome(mut db)? == ("have", 1)
+        assert std.sys.Fs.read_text(HOME)? == "the whole film"
+    }
+}
+
+test "stopped before hearing back from SABnzbd: the job is found by name, not sent again" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let db = wanting()?
+        defer bsqlite.Database.close(move db)
+        let _ = claim(mut db, 1000)?
+        provide { http.Client.Stub(.empty()) } {
+            // No answer for `addurl`: sending again would leave the job id unset.
+            sabnzbd("{\"nzo_id\": \"job-9\", \"filename\": \"$NAME\", \"status\": \"Downloading\", \"percentage\": \"5\"}", "")
+            settle(mut db, jugularr.settings.sample(), 1010)?
+        }
+        assert jugularr.store.open_downloads(mut db)?[0].job_id == .Some("job-9")
+    }
+}
+
+test "stopped before SABnzbd was told: it is told now" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let db = wanting()?
+        defer bsqlite.Database.close(move db)
+        let _ = claim(mut db, 1000)?
+        provide { http.Client.Stub(.empty()) } {
+            sabnzbd("", "")
+            http.ClientStubCtrl.on(.Get, .Any, 200, r#"{"status": true, "nzo_ids": ["job-1"]}"#)
+            settle(mut db, jugularr.settings.sample(), 1010)?
+        }
+        assert jugularr.store.open_downloads(mut db)?[0].job_id == .Some("job-1")
+    }
+}
+
+test "stopped halfway through moving, at each point" {
+    // 0: planned only. 1: linked, original still there. 2: moved, not recorded.
+    for stop in 0..3 {
+        provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+            let db = wanting()?
+            defer bsqlite.Database.close(move db)
+            let id = claim(mut db, 1000)?
+            jugularr.store.set_job(mut db, id, "job-1")?
+            put_download()?
+            let item = jugularr.store.parts(mut db, id)?[0].item_id
+            jugularr.store.set_moving(mut db, id, item, "$FOLDER/abc123.mkv", HOME)?
+            if stop > 0 {
+                std.sys.Fs.make_dir_all(std.path.parent(HOME)?)?
+                std.sys.write_text(HOME, "the whole film")?
+            }
+            if stop > 1 { std.sys.Fs.remove("$FOLDER/abc123.mkv")? }
+            provide { http.Client.Stub(.empty()) } {
+                sabnzbd("", done("job-1"))
+                http.ClientStubCtrl.on_post("/Library/Media/Updated", 204, "")
+                settle(mut db, jugularr.settings.sample(), 1010)?
+            }
+            assert outcome(mut db)? == ("have", 1)
+            assert std.sys.Fs.read_text(HOME)? == "the whole film"
+            assert !std.sys.Fs.exists("$FOLDER/abc123.mkv")?
+        }
+    }
+}
+
+test "a failed release is not picked again" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let db = wanting()?
+        defer bsqlite.Database.close(move db)
+        let s = jugularr.settings.sample()
+        jugularr.store.set_job(mut db, claim(mut db, 1000)?, "job-1")?
+        provide { http.Client.Stub(.empty()) } {
+            sabnzbd("", "{\"nzo_id\": \"job-1\", \"name\": \"$NAME\", \"status\": \"Failed\", \"storage\": \"\", \"fail_message\": \"Aborted, cannot be completed\"}")
+            settle(mut db, s, 1010)?
+        }
+        assert outcome(mut db)?.0 == "wanted"
+        provide { http.Client.Stub(.empty()) } {
+            http.ClientStubCtrl.on(.Get, .Target { target: "/api?t=movie&imdbid=0018578&limit=100&apikey=geek-secret" }, 200, feed([NAME]))
+            let _ = search(mut db, s, jugularr.rank.Profile.default(), 1020)?
+        }
+        assert jugularr.store.open_downloads(mut db)?.is_empty()
+        assert jugularr.store.due(mut db, 1021)?.is_empty()
+    }
+}
+
+test "trouble that may pass leaves the download open" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let db = wanting()?
+        defer bsqlite.Database.close(move db)
+        let s = jugularr.settings.sample()
+        jugularr.store.set_job(mut db, claim(mut db, 1000)?, "job-1")?
+        // SABnzbd is down, for however long.
+        provide { http.Client.Stub(.empty()) } {
+            http.ClientStubCtrl.on(.Get, .Any, 503, "")
+            settle(mut db, s, 90_000)?
+        }
+        assert outcome(mut db)?.0 == "grabbed"
+        // The finished folder can't be seen from here.
+        provide { http.Client.Stub(.empty()) } {
+            sabnzbd("", done("job-1"))
+            settle(mut db, s, 90_010)?
+        }
+        assert outcome(mut db)?.0 == "grabbed"
+    }
+}
+
+test "jobs that were removed, never taken, or hold no video are given up on" {
+    for reason in ["removed", "refused", "empty"] {
+        provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+            let db = wanting()?
+            defer bsqlite.Database.close(move db)
+            let id = claim(mut db, 1000)?
+            if reason != "refused" { jugularr.store.set_job(mut db, id, "job-1")? }
+            std.sys.Fs.make_dir_all(FOLDER)?
+            provide { http.Client.Stub(.empty()) } {
+                sabnzbd("", if reason == "empty" { done("job-1") } else { "" })
+                http.ClientStubCtrl.on(.Get, .Any, 200, r#"{"status": false, "nzo_ids": []}"#)
+                if reason != "empty" {
+                    settle(mut db, jugularr.settings.sample(), 1200)?
+                    assert outcome(mut db)?.0 == "grabbed"
+                }
+                settle(mut db, jugularr.settings.sample(), 1400)?
+            }
+            assert outcome(mut db)?.0 == "wanted"
+        }
+    }
+}
+
+test "after NZBGeek's limit nothing is searched for an hour" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let db = wanting()?
+        defer bsqlite.Database.close(move db)
+        provide { http.Client.Stub(.empty()) } {
+            http.ClientStubCtrl.on(.Get, .Any, 200, r#"<error code="500" description="Request limit reached"/>"#)
+            assert search(mut db, jugularr.settings.sample(), jugularr.rank.Profile.default(), 1000)? == 4600
+        }
+        assert jugularr.store.due(mut db, 1000)?.len() == 1
+    }
+}

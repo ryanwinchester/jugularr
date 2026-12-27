@@ -7,7 +7,7 @@ pub fn run(s: jugularr.settings.Settings) -> bool needs { http.Client, std.sys.F
         (jugularr.tmdb.SERVICE, try { "found ${jugularr.tmdb.search(s, "wings")?.len()} titles for \"wings\"" })
         (jugularr.nzbgeek.SERVICE, try { "found ${jugularr.nzbgeek.movie(s, "tt0018578")?.len()} releases of Wings" })
         (jugularr.sabnzbd.SERVICE, try { sabnzbd(s)? })
-        (jugularr.jellyfin.SERVICE, try { "version ${jugularr.jellyfin.version(s)?}" })
+        (jugularr.jellyfin.SERVICE, try { jellyfin(s)? })
     ]
     let good = true
     for r in results {
@@ -37,6 +37,20 @@ priv fn sabnzbd(s: jugularr.settings.Settings) -> str needs { http.Client } fail
         }
     }
     "${jugularr.sabnzbd.jobs(s)?.len()} jobs in our category"
+}
+
+/// Jellyfin ignores news of a path outside its libraries without a word, so the folders have to match.
+priv fn jellyfin(s: jugularr.settings.Settings) -> str needs { http.Client } fails { jugularr.api.Error } {
+    let version = jugularr.jellyfin.version(s)?
+    for wanted in [s.jellyfin_path(s.movies_dir), s.jellyfin_path(s.shows_dir)] {
+        if jugularr.jellyfin.library_of(s, wanted)?.is_none() {
+            fail .Refused {
+                service: jugularr.jellyfin.SERVICE.clone(),
+                detail: "none of its libraries holds $wanted; add one, or set JELLYFIN_MOVIES_DIR and JELLYFIN_SHOWS_DIR to its names for our folders",
+            }
+        }
+    }
+    "version $version"
 }
 
 priv fn is_folder(path: str) -> bool needs { std.sys.Fs } {
