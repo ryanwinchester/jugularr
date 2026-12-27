@@ -1,0 +1,117 @@
+namespace iseeblood.api
+
+/// Why a call to another service failed. `service` is its name for people: `SABnzbd`.
+///
+/// Holds no URL, because NZBGeek and SABnzbd take their key in it.
+@derive(Eq)
+pub enum Error {
+    /// No answer: down, timed out, or the wrong address.
+    Unreachable { service: str, detail: str },
+    /// It answered, and refused our key.
+    Unauthorized { service: str },
+    /// It asks us to slow down, or a daily limit is used up.
+    Limited { service: str },
+    /// It has no such thing.
+    Missing { service: str },
+    /// It refused the request, in its own words.
+    Refused { service: str, detail: str },
+    /// It answered with something we can't read.
+    Garbled { service: str, detail: str },
+}
+
+impl std.Show for Error {
+    fn show(x: Self, mut s: str) {
+        s.push(match x {
+            .Unreachable { service, detail } => "$service can't be reached: $detail"
+            .Unauthorized { service } => "$service refused the key"
+            .Limited { service } => "$service says too many requests"
+            .Missing { service } => "$service doesn't have it"
+            .Refused { service, detail } => "$service refused: $detail"
+            .Garbled { service, detail } => "$service sent an answer we can't read: $detail"
+        })
+    }
+}
+
+/// Whether the same call may work later without anyone changing anything.
+pub fn Error.is_temporary(e: Error) -> bool {
+    match e {
+        .Unreachable { .. } | .Limited { .. } | .Garbled { .. } => true
+        .Unauthorized { .. } | .Missing { .. } | .Refused { .. } => false
+    }
+}
+
+/// Sends a request and returns the reply if its status is a success.
+pub fn fetch(service: str, move request: http.ClientRequest) -> http.ClientResponse needs { http.Client } fails { Error } {
+    let reply = send(service, move request)?
+    check_status(service, reply)?
+    reply
+}
+
+/// Sends a request and returns the reply whatever its status.
+pub fn send(service: str, move request: http.ClientRequest) -> http.ClientResponse needs { http.Client } fails { Error } {
+    try { http.Client.execute(request)? } catch { e => fail translate(service, e) }
+}
+
+pub fn check_status(service: str, reply: http.ClientResponse) fails { Error } {
+    if reply.is_ok() { return }
+    match reply.status {
+        401 | 403 => fail .Unauthorized { service: service.clone() }
+        404 => fail .Missing { service: service.clone() }
+        429 => fail .Limited { service: service.clone() }
+        s if s >= 500 => fail .Unreachable { service: service.clone(), detail: "HTTP $s" }
+        s => fail .Refused { service: service.clone(), detail: "HTTP $s" }
+    }
+}
+
+pub fn fetch_json<T: std.Json>(service: str, move request: http.ClientRequest) -> T needs { http.Client } fails { Error } {
+    read_json<T>(service, fetch(service, move request)?.bytes())?
+}
+
+pub fn read_json<T: std.Json>(service: str, body: [u8]) -> T fails { Error } {
+    try { std.json.decode_bytes<T>(body)? } catch {
+        e => fail .Garbled { service: service.clone(), detail: "byte ${e.offset()}, ${e.path() ?? "not JSON"}" }
+    }
+}
+
+/// Appends `?key=value`, or `&key=value` after the first.
+pub fn push_query(mut url: str, key: str, value: str) {
+    url.push(if url.contains("?") { "&" } else { "?" })
+    std.url.push_query(mut url, key, value, .Percent)
+}
+
+/// Drops the URL. Details that might quote it are dropped too.
+priv fn translate(service: str, e: http.ClientError) -> Error {
+    match e {
+        .Request { kind, .. } => {
+            let detail = match kind {
+                .InvalidUrl { .. } => "the address isn't valid"
+                .InvalidHeader { .. } => "the key has characters a header can't carry"
+                .Insecure => "http:// isn't allowed"
+                .PrivateAddress { .. } => "private addresses aren't allowed"
+                .Downgrade { .. } | .BadRedirect { .. } | .TooManyRedirects { .. } => "bad redirect"
+                .Connect { .. } => "connection failed"
+                .Dns { .. } => "no such host"
+                .Tls { kind, detail } => match kind {
+                    .BadCert | .UnknownCa => "its certificate isn't trusted"
+                    .HostnameMismatch => "its certificate is for another name"
+                    .Expired => "its certificate has expired"
+                    // Minimal container images come without any.
+                    .Handshake if detail.contains("No such file") => "this system has no CA certificates; install ca-certificates"
+                    .Disabled | .Handshake | .Protocol | .Closed => "the TLS handshake failed"
+                }
+                .Timeout { .. } => "timed out"
+                .Cancelled => "cancelled"
+                .Transport { .. } | .BodyRead { .. } => "connection lost"
+            }
+            .Unreachable { service: service.clone(), detail: detail.clone() }
+        }
+        .Response { kind, .. } => {
+            let detail = match kind {
+                .Status => "unexpected status"
+                .BodyTooLarge { .. } => "answer too large"
+                .Decode { .. } | .Malformed { .. } => "malformed answer"
+            }
+            .Garbled { service: service.clone(), detail: detail.clone() }
+        }
+    }
+}

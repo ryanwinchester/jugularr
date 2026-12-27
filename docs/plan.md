@@ -7,7 +7,7 @@ One app that replaces Seerr, Sonarr, Radarr and Prowlarr. You search for a movie
 | Step | Done when | State |
 |---|---|---|
 | 1. Release parser and ranking | It passes a large table of real release names | Done |
-| 2. Config, database and API clients | Each client passes stubbed tests and one live call | In progress |
+| 2. Config, database and API clients | Each client passes stubbed tests and one live call | Written; TMDB and NZBGeek still need a live call with real keys (`iseeblood check`) |
 | 3. One movie from the command line | It appears in Jellyfin, even if the app is killed midway | |
 | 4. TV | Single episodes, season packs and newly aired episodes work | |
 | 5. Web UI | You can search, request, see status, retry and pick a release by hand | |
@@ -73,6 +73,8 @@ Shows/Man with a Camera (1958) [tmdbid-5908]/Season 02/Man with a Camera (1958) 
 | SABnzbd | Downloading; `storage` in its history is the finished path | URL |
 | Jellyfin | `POST /Library/Media/Updated` after an import | `Authorization` header |
 
+Two SABnzbd settings matter. It needs an `iseeblood` category, because it files jobs under the default one without a word when a category is missing. And it answers 403 to host names it doesn't know, so `http://sabnzbd:8080` has to be added to `host_whitelist` under Config > Special.
+
 SABnzbd reports paths as it sees them. When it runs in a container those differ from ours, so the config maps one folder to the other.
 
 Keys live in a git-ignored `.env`; `.env.example` lists them.
@@ -82,8 +84,12 @@ Keys live in a git-ignored `.env`; `.env.example` lists them.
 - **Blood's TLS is unaudited**, and the TMDB and NZBGeek keys pass through it. Accepted for home use. All requests go through the `http.Client` service, so the transport can be swapped.
 - **Episode numbering.** TMDB sometimes numbers episodes differently from release names, which follow TVDB or the original broadcast. Picking a release by hand is the fallback.
 - **Size limits are estimates.** A two-hour 1080p movie must be roughly 0.7–19 GB. Tune them against real results.
-- **Linux builds.** Cross-building from macOS fails at the link step, so the plan is to build inside a Linux container. Not tried yet.
+- **Linux builds** have to happen inside a Linux container, because cross-building from macOS fails at the link step. Tried on arm64 with Ubuntu 24.04: the tests pass, and the program needs only glibc and `ca-certificates` to run.
 
 ## How step 1 was tested
 
 1,986 names from a public release index were parsed and compared with guessit, another parser; the differences were skimmed by hand, not all checked. That found two serious bugs, both fixed: a French dub passed as English, and `EP04` was read as a movie. The parser also survives 20,000 random names without a crash.
+
+## How step 2 was tested
+
+SABnzbd 5.2.0 and Jellyfin 12.4.0 were run for real, on their own, with throwaway keys. The app added jobs to SABnzbd, read back queued and failed ones, and announced a path to Jellyfin. A job that SABnzbd *completes* has only been tested with a made-up reply. TMDB and NZBGeek were reached with wrong keys, which they refused as expected; their successful replies are stubbed, from TMDB's published API description and the Newznab documentation.

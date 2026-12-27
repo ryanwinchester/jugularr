@@ -1,0 +1,233 @@
+namespace iseeblood.tmdb
+
+pub const SERVICE: str = "TMDB"
+priv const BASE: str = "https://api.themoviedb.org/3"
+
+@derive(Eq, std.Show, Copy)
+pub enum Kind { Movie, Show }
+
+@derive(Eq, std.Show)
+pub struct Hit {
+    pub kind: Kind,
+    pub id: u64,
+    pub title: str,
+    pub year: Option<u64>,
+    pub overview: str,
+    /// A path under `https://image.tmdb.org/t/p/<size>`.
+    pub poster: Option<str>,
+}
+
+@derive(Eq, std.Show)
+pub struct Movie {
+    pub id: u64,
+    /// `tt0018578`. Without one NZBGeek can only be searched by name.
+    pub imdb_id: Option<str>,
+    pub title: str,
+    pub aliases: Vec<str>,
+    pub year: Option<u64>,
+    pub minutes: u64,
+    /// ISO 639-1.
+    pub language: str,
+    /// When a proper copy can exist. `None` if no date is known yet.
+    pub available_on: Option<std.time.Date>,
+}
+
+@derive(Eq, std.Show)
+pub struct Show {
+    pub id: u64,
+    pub tvdb_id: Option<u64>,
+    pub name: str,
+    pub aliases: Vec<str>,
+    pub year: Option<u64>,
+    pub language: str,
+    /// Season numbers. Season 0 holds the specials.
+    pub seasons: Vec<u64>,
+}
+
+@derive(Eq, std.Show)
+pub struct Episode {
+    pub season: u64,
+    pub number: u64,
+    pub name: str,
+    pub airs_on: Option<std.time.Date>,
+    pub minutes: u64,
+}
+
+/// Movies and shows by name, best match first.
+pub fn search(s: iseeblood.settings.Settings, query: str) -> Vec<Hit> needs { http.Client } fails { iseeblood.api.Error } {
+    let url = "$BASE/search/multi"
+    iseeblood.api.push_query(mut url, "query", query)
+    iseeblood.api.push_query(mut url, "include_adult", "false")
+    let page: SearchPage = get(s, url)?
+    let hits: Vec<Hit> = []
+    for r in page.results {
+        let kind = match r.media_type { "movie" => Kind.Movie, "tv" => Kind.Show, _ => continue }
+        let title = (r.title ?? r.name ?? continue).clone()
+        hits.push(Hit {
+            kind, id: r.id, title,
+            year: year_of(r.release_date ?? r.first_air_date ?? ""),
+            overview: (r.overview ?? "").clone(),
+            poster: r.poster_path.clone(),
+        })
+    }
+    hits
+}
+
+pub fn movie(s: iseeblood.settings.Settings, id: u64) -> Movie needs { http.Client } fails { iseeblood.api.Error } {
+    let m: MovieReply = get(s, "$BASE/movie/$id?append_to_response=release_dates,alternative_titles")?
+    let released = date_of(m.release_date ?? "")
+    let home: Option<std.time.Date> = .None
+    for country in m.release_dates.results {
+        for release in country.release_dates {
+            // 4 digital, 5 physical, 6 television. The others are cinemas.
+            if release.r#type < 4 || release.r#type > 6 { continue }
+            home = earliest(home, date_of(release.release_date))
+        }
+    }
+    // Home release dates are often missing, or name only a later reissue.
+    let assumed: Option<std.time.Date> = match released { .Some(d) => std.time.add_days_checked(d, CINEMA_DAYS), .None => .None }
+    Movie {
+        id: m.id,
+        imdb_id: non_empty(m.imdb_id),
+        aliases: aliases(m.title, m.original_title ?? "", m.alternative_titles.titles),
+        title: m.title.clone(),
+        year: year_of(m.release_date ?? ""),
+        minutes: m.runtime ?? 0,
+        language: m.original_language ?? "",
+        available_on: earliest(home, assumed),
+    }
+}
+
+/// How long after its premiere a movie is taken to be out at home, when nothing says so.
+priv const CINEMA_DAYS: i64 = 120
+
+pub fn show(s: iseeblood.settings.Settings, id: u64) -> Show needs { http.Client } fails { iseeblood.api.Error } {
+    let r: ShowReply = get(s, "$BASE/tv/$id?append_to_response=external_ids,alternative_titles")?
+    Show {
+        id: r.id,
+        tvdb_id: r.external_ids.tvdb_id,
+        aliases: aliases(r.name, r.original_name ?? "", r.alternative_titles.results),
+        name: r.name.clone(),
+        year: year_of(r.first_air_date ?? ""),
+        language: r.original_language ?? "",
+        seasons: [season.season_number for season in r.seasons],
+    }
+}
+
+pub fn episodes(s: iseeblood.settings.Settings, show_id: u64, season: u64) -> Vec<Episode> needs { http.Client } fails { iseeblood.api.Error } {
+    let r: SeasonReply = get(s, "$BASE/tv/$show_id/season/$season")?
+    [Episode {
+        season, number: e.episode_number, name: (e.name ?? "").clone(),
+        airs_on: date_of(e.air_date ?? ""), minutes: e.runtime ?? 0,
+    } for e in r.episodes]
+}
+
+priv fn get<T: std.Json>(s: iseeblood.settings.Settings, url: str) -> T needs { http.Client } fails { iseeblood.api.Error } {
+    let request = http.ClientRequest.get(url).with_bearer(s.tmdb_token.expose()) catch {
+        _ => fail iseeblood.api.Error.Unauthorized { service: SERVICE.clone() }
+    }
+    iseeblood.api.fetch_json<T>(SERVICE, move request)?
+}
+
+/// Every other name, once each. Names in scripts a release name can't use are left out.
+priv fn aliases(title: str, original: str, others: Vec<Alias>) -> Vec<str> {
+    let seen: Set<str> = Set.new()
+    seen.insert(iseeblood.release.title_key(title))
+    let names: Vec<str> = []
+    if is_plain(original) && seen.insert(iseeblood.release.title_key(original)) { names.push(original.clone()) }
+    for other in others {
+        if is_plain(other.title) && seen.insert(iseeblood.release.title_key(other.title)) { names.push(other.title.clone()) }
+    }
+    names
+}
+
+priv fn is_plain(name: str) -> bool {
+    let letters: u64 = 0
+    for c in name.chars() {
+        // Past Latin Extended-B and the typographic marks.
+        if c >= 0x250 && !(c >= 0x2000 && c < 0x2070) { return false }
+        letters += 1
+    }
+    letters > 0
+}
+
+priv fn earliest(a: Option<std.time.Date>, b: Option<std.time.Date>) -> Option<std.time.Date> {
+    match (a, b) {
+        (.Some(x), .Some(y)) => if std.time.days_from_civil(x) <= std.time.days_from_civil(y) { a } else { b },
+        (.Some(_), .None) => a,
+        (.None, _) => b,
+    }
+}
+
+/// The date at the front of `2021-10-22` or `2021-10-22T00:00:00.000Z`.
+priv fn date_of(text: str) -> Option<std.time.Date> {
+    if text.len() < 10 || !text.is_char_boundary(10) { return .None }
+    .Some(std.time.parse_date(text[0..10]) ?? return .None)
+}
+
+priv fn year_of(text: str) -> Option<u64> {
+    let date = date_of(text)?
+    if date.year < 1 { .None } else { .Some(date.year.to_u64()) }
+}
+
+priv fn non_empty(text: Option<str>) -> Option<str> {
+    if text is .Some(t) && !t.is_empty() { .Some(t.clone()) } else { .None }
+}
+
+@derive(std.Json) priv struct SearchPage { results: Vec<SearchResult> }
+
+@derive(std.Json)
+priv struct SearchResult {
+    id: u64,
+    media_type: str,
+    title: Option<str>,
+    name: Option<str>,
+    release_date: Option<str>,
+    first_air_date: Option<str>,
+    overview: Option<str>,
+    poster_path: Option<str>,
+}
+
+@derive(std.Json)
+priv struct MovieReply {
+    id: u64,
+    imdb_id: Option<str>,
+    title: str,
+    original_title: Option<str>,
+    original_language: Option<str>,
+    release_date: Option<str>,
+    runtime: Option<u64>,
+    release_dates: ReleaseCountries,
+    alternative_titles: MovieAliases,
+}
+
+@derive(std.Json) priv struct ReleaseCountries { results: Vec<ReleaseCountry> }
+@derive(std.Json) priv struct ReleaseCountry { release_dates: Vec<ReleaseDate> }
+@derive(std.Json) priv struct ReleaseDate { release_date: str, r#type: u64 }
+@derive(std.Json) priv struct MovieAliases { titles: Vec<Alias> }
+@derive(std.Json) priv struct ShowAliases { results: Vec<Alias> }
+@derive(std.Json) priv struct Alias { title: str }
+
+@derive(std.Json)
+priv struct ShowReply {
+    id: u64,
+    name: str,
+    original_name: Option<str>,
+    original_language: Option<str>,
+    first_air_date: Option<str>,
+    seasons: Vec<SeasonSummary>,
+    external_ids: ExternalIds,
+    alternative_titles: ShowAliases,
+}
+
+@derive(std.Json, Copy) priv struct SeasonSummary { season_number: u64 }
+@derive(std.Json, Copy) priv struct ExternalIds { tvdb_id: Option<u64> }
+@derive(std.Json) priv struct SeasonReply { episodes: Vec<EpisodeReply> }
+
+@derive(std.Json)
+priv struct EpisodeReply {
+    episode_number: u64,
+    name: Option<str>,
+    air_date: Option<str>,
+    runtime: Option<u64>,
+}

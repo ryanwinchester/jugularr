@@ -1,0 +1,64 @@
+namespace iseeblood.settings
+
+priv const FULL: str = """
+TMDB_TOKEN=tmdb-secret
+NZBGEEK_KEY=geek-secret
+SABNZBD_URL=http://sab:8080/
+SABNZBD_KEY=sab-secret
+JELLYFIN_URL=https://jellyfin.local
+JELLYFIN_KEY=jelly-secret
+MOVIES_DIR=/media/movies
+SHOWS_DIR=/media/shows
+"""
+
+/// Settings for other tests, with keys that are easy to spot where they shouldn't be.
+pub fn sample() -> Settings {
+    Settings {
+        tmdb_token: std.Redacted.new("tmdb-secret"), nzbgeek_key: std.Redacted.new("geek-secret"),
+        sabnzbd_url: "http://sab:8080", sabnzbd_key: std.Redacted.new("sab-secret"),
+        jellyfin_url: "https://jellyfin.local", jellyfin_key: std.Redacted.new("jelly-secret"),
+        database: "iseeblood.db", movies_dir: "/media/movies", shows_dir: "/media/shows",
+        sabnzbd_downloads_dir: .None, downloads_dir: .None,
+    }
+}
+
+priv fn problems(extra: str) -> Vec<str> {
+    try { let _ = decode(config.Loader.new().with_dotenv_str(FULL, "a").with_dotenv_str(extra, "b"))?; [] } catch {
+        Error { problems } => problems
+    }
+}
+
+test "settings are read" {
+    let s = decode(config.Loader.new().with_dotenv_str(FULL, "test"))?
+    assert s.sabnzbd_url == "http://sab:8080"
+    assert s.nzbgeek_key.expose() == "geek-secret"
+    assert s.database == "iseeblood.db"
+    assert "${s.nzbgeek_key}" == "<REDACTED>"
+}
+
+test "every problem is reported at once, without values" {
+    assert problems("") == []
+    assert problems("TMDB_TOKEN=\nSABNZBD_URL=sab:8080") == ["TMDB_TOKEN: is empty", "SABNZBD_URL: must start with http:// or https://"]
+    assert problems("DOWNLOADS_DIR=/x") == ["SABNZBD_DOWNLOADS_DIR and DOWNLOADS_DIR: set both or neither"]
+    let missing = try { let _ = decode(config.Loader.new())?; [] } catch { Error { problems } => problems }
+    assert missing.len() == 8
+}
+
+test "a missing file leaves the environment to supply everything" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let failed = try { let _ = load(".env")?; false } catch { Error { .. } => true }
+        assert failed
+        std.sys.write_text(".env", FULL)?
+        assert load(".env")?.movies_dir == "/media/movies"
+    }
+}
+
+test "SABnzbd's paths become ours" {
+    let s = sample()
+    assert s.local_path("/downloads/Wings") == "/downloads/Wings"
+    s.sabnzbd_downloads_dir = .Some("/downloads/")
+    s.downloads_dir = .Some("/data/usenet")
+    assert s.local_path("/downloads/complete/Wings") == "/data/usenet/complete/Wings"
+    assert s.local_path("/downloads") == "/data/usenet"
+    assert s.local_path("/downloads2/Wings") == "/downloads2/Wings"
+}

@@ -1,0 +1,31 @@
+namespace iseeblood.jellyfin
+
+pub const SERVICE: str = "Jellyfin"
+
+/// Tells Jellyfin that something new is at `path`, so it scans that and not the whole library.
+/// `path` has to be the one Jellyfin sees.
+pub fn announce(s: iseeblood.settings.Settings, path: str) needs { http.Client } fails { iseeblood.api.Error } {
+    let request = http.ClientRequest.post("${s.jellyfin_url}/Library/Media/Updated")
+        .with_json(Announcement { updates: [Update { path: path.clone(), kind: "Created" }] })
+    let _ = iseeblood.api.fetch(SERVICE, authorized(s, move request)?)?
+}
+
+/// Jellyfin's version, which also proves the address and key.
+pub fn version(s: iseeblood.settings.Settings) -> str needs { http.Client } fails { iseeblood.api.Error } {
+    let request = http.ClientRequest.get("${s.jellyfin_url}/System/Info")
+    let info: Info = iseeblood.api.fetch_json(SERVICE, authorized(s, move request)?)?
+    info.version
+}
+
+priv fn authorized(s: iseeblood.settings.Settings, move request: http.ClientRequest) -> http.ClientRequest fails { iseeblood.api.Error } {
+    // A quote would end the token early.
+    let token = s.jellyfin_key.expose()
+    if token.contains("\"") { fail .Unauthorized { service: SERVICE.clone() } }
+    request.with_header("Authorization", "MediaBrowser Token=\"$token\"") catch {
+        _ => fail iseeblood.api.Error.Unauthorized { service: SERVICE.clone() }
+    }
+}
+
+@derive(std.Json) priv struct Announcement { @std.Json(rename: "Updates") updates: Vec<Update> }
+@derive(std.Json) priv struct Update { @std.Json(rename: "Path") path: str, @std.Json(rename: "UpdateType") kind: str }
+@derive(std.Json) priv struct Info { @std.Json(rename: "Version") version: str }

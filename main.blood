@@ -1,13 +1,26 @@
 namespace iseeblood
 
-pub fn greet() -> str {
-    "hello from iseeblood\n"
-}
+priv const USAGE: str = """
+usage: iseeblood check    try every service and folder in .env
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out(greet())?
-}
+"""
 
-test "greets" {
-    assert greet() == "hello from iseeblood\n"
+pub fn main() -> u8 fails { std.sys.IoError } {
+    // The addresses all come from our own code or .env, and SABnzbd and Jellyfin are usually on the
+    // home network without HTTPS.
+    let reach = http.ClientFetchConfig { allow_http: true, allow_private_ips: true }
+    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(reach) } {
+        let args = std.os.args()
+        if args.len() != 1 || args[0] != "check" {
+            std.sys.Stdio.eprintln(USAGE.trim())
+            return 2
+        }
+        let settings = try { iseeblood.settings.load(".env")? } catch {
+            iseeblood.settings.Error { problems } => {
+                for problem in problems { std.sys.Stdio.eprintln(problem) }
+                return 1
+            }
+        }
+        if iseeblood.check.run(settings)? { 0 } else { 1 }
+    }
 }

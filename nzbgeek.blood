@@ -1,0 +1,123 @@
+namespace iseeblood.nzbgeek
+
+pub const SERVICE: str = "NZBGeek"
+priv const BASE: str = "https://api.nzbgeek.info/api"
+
+/// Releases of a movie by its IMDb id, `tt0018578`.
+pub fn movie(s: iseeblood.settings.Settings, imdb_id: str) -> Vec<iseeblood.rank.Candidate> needs { http.Client } fails { iseeblood.api.Error } {
+    let digits = std.text.strip_prefix(imdb_id, "tt") ?? imdb_id.clone()
+    find(s, "movie", [("imdbid", digits)])?
+}
+
+/// Releases that hold one episode. Season packs come from [[season]].
+pub fn episode(s: iseeblood.settings.Settings, tvdb_id: u64, season: u64, episode: u64) -> Vec<iseeblood.rank.Candidate> needs { http.Client } fails { iseeblood.api.Error } {
+    find(s, "tvsearch", [("tvdbid", "$tvdb_id"), ("season", "$season"), ("ep", "$episode")])?
+}
+
+/// Releases from a season: packs, and episodes among them.
+pub fn season(s: iseeblood.settings.Settings, tvdb_id: u64, season: u64) -> Vec<iseeblood.rank.Candidate> needs { http.Client } fails { iseeblood.api.Error } {
+    find(s, "tvsearch", [("tvdbid", "$tvdb_id"), ("season", "$season")])?
+}
+
+/// Where the NZB of a release is. Holds the key, so make it when it's needed and never keep it.
+pub fn nzb_url(s: iseeblood.settings.Settings, guid: str) -> std.Redacted<str> {
+    std.Redacted.new(address(s, "get", [("id", guid.clone())]))
+}
+
+priv fn find(s: iseeblood.settings.Settings, action: str, move query: Vec<(str, str)>) -> Vec<iseeblood.rank.Candidate> needs { http.Client } fails { iseeblood.api.Error } {
+    query.push(("limit", "100"))
+    let reply = iseeblood.api.fetch(SERVICE, http.ClientRequest.get(address(s, action, query)))?
+    read(reply.bytes())?
+}
+
+priv fn address(s: iseeblood.settings.Settings, action: str, query: Vec<(str, str)>) -> str {
+    let url = BASE.clone()
+    iseeblood.api.push_query(mut url, "t", action)
+    for pair in query { iseeblood.api.push_query(mut url, pair.0, pair.1) }
+    iseeblood.api.push_query(mut url, "apikey", s.nzbgeek_key.expose())
+    url
+}
+
+/// Reads a Newznab feed. An item without a usable name or id is skipped.
+priv fn read(body: [u8]) -> Vec<iseeblood.rank.Candidate> fails { iseeblood.api.Error } {
+    let scanner = xml.Scanner.new()
+    scanner.push(body)
+    scanner.finish()
+    let found: Vec<iseeblood.rank.Candidate> = []
+    let item = blank()
+    let in_item = false
+    let text = ""
+    let is_feed = false
+    let is_whole = false
+    while true {
+        let step = try { scanner.next()? } catch {
+            _ => fail iseeblood.api.Error.Garbled { service: SERVICE.clone(), detail: "broken XML" }
+        }
+        let .Token { token } = step else { break }
+        let buf = scanner.buffer()
+        match token.kind {
+            .StartTag | .EmptyTag => {
+                text = ""
+                if token.named(buf, "error") { fail refusal(attribute(token, buf, "code"), attribute(token, buf, "description")) }
+                if token.named(buf, "channel") { is_feed = true }
+                if token.named(buf, "item") {
+                    item = blank()
+                    in_item = true
+                }
+                if in_item && token.named(buf, "attr") {
+                    let value = attribute(token, buf, "value")
+                    match attribute(token, buf, "name") {
+                        "size" => { item.size_bytes = std.num.parse_u64(value) ?? 0 }
+                        "grabs" => { item.grabs = std.num.parse_u64(value) ?? 0 }
+                        "password" => { item.passworded = value != "0" && !value.is_empty() }
+                        _ => {}
+                    }
+                }
+            }
+            .Text => { text.push(xml.decode(token.content(buf))) }
+            .Cdata => { text.push(std.text.from_utf8_lossy(token.content(buf))) }
+            .EndTag => {
+                if in_item && token.named(buf, "title") { item.name = text.trim() }
+                if in_item && token.named(buf, "guid") { item.guid = id_of(text.trim()) }
+                if in_item && token.named(buf, "item") {
+                    let done = std.mem.replace(mut item, blank())
+                    if !done.name.is_empty() && !done.guid.is_empty() { found.push(done) }
+                    in_item = false
+                }
+                if token.named(buf, "channel") { is_whole = true }
+                text = ""
+            }
+            .Comment | .Pi | .Declaration => {}
+        }
+    }
+    if !is_feed { fail .Garbled { service: SERVICE.clone(), detail: "not a feed" } }
+    // The scanner doesn't mind missing end tags, and half a feed would pass for fewer releases.
+    if !is_whole { fail .Garbled { service: SERVICE.clone(), detail: "it was cut short" } }
+    found
+}
+
+priv fn blank() -> iseeblood.rank.Candidate {
+    iseeblood.rank.Candidate { guid: "", name: "", size_bytes: 0, grabs: 0, passworded: false }
+}
+
+priv fn attribute(token: xml.Token, buf: [u8], name: str) -> str {
+    match token.attr(buf, name) { .Some(a) => a.value(buf), .None => "" }
+}
+
+/// The id at the end of `https://nzbgeek.info/geekseek.php?guid=0123abcd`. It goes into a URL and
+/// the database, so anything but letters, digits and dashes is refused.
+priv fn id_of(guid: str) -> str {
+    let from = std.text.rskip_bytes(guid, guid.len(), { b => std.text.is_ascii_alnum(b) || b == '-' })
+    guid[from..guid.len()].clone()
+}
+
+/// NZBGeek answers HTTP 200 to a request it refuses.
+priv fn refusal(code: str, detail: str) -> iseeblood.api.Error {
+    let service = SERVICE.clone()
+    match code {
+        "100" | "101" | "102" => .Unauthorized { service }
+        "300" => .Missing { service }
+        "429" | "500" | "501" => .Limited { service }
+        _ => .Refused { service, detail: "$code $detail" }
+    }
+}

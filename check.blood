@@ -1,0 +1,45 @@
+namespace iseeblood.check
+
+/// Tries everything the app depends on, printing a line for each. Returns whether all of it works.
+/// Uses one NZBGeek search and changes nothing anywhere.
+pub fn run(s: iseeblood.settings.Settings) -> bool needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let results = [
+        (iseeblood.tmdb.SERVICE, try { "found ${iseeblood.tmdb.search(s, "wings")?.len()} titles for \"wings\"" })
+        (iseeblood.nzbgeek.SERVICE, try { "found ${iseeblood.nzbgeek.movie(s, "tt0018578")?.len()} releases of Wings" })
+        (iseeblood.sabnzbd.SERVICE, try { sabnzbd(s)? })
+        (iseeblood.jellyfin.SERVICE, try { "version ${iseeblood.jellyfin.version(s)?}" })
+    ]
+    let good = true
+    for r in results {
+        match r.1 {
+            .Ok(detail) => { std.sys.Stdio.write_out("ok    ${r.0}: $detail\n")? }
+            .Err(e) => {
+                good = false
+                std.sys.Stdio.write_out("FAIL  $e\n")?
+            }
+        }
+    }
+    let folders: Vec<(str, str)> = [("MOVIES_DIR", s.movies_dir.clone()), ("SHOWS_DIR", s.shows_dir.clone())]
+    if s.downloads_dir is .Some(d) { folders.push(("DOWNLOADS_DIR", d.clone())) }
+    for f in folders {
+        let found = is_folder(f.1)
+        if !found { good = false }
+        std.sys.Stdio.write_out(if found { "ok    ${f.0}: ${f.1}\n" } else { "FAIL  ${f.0}: no folder at ${f.1}\n" })?
+    }
+    good
+}
+
+priv fn sabnzbd(s: iseeblood.settings.Settings) -> str needs { http.Client } fails { iseeblood.api.Error } {
+    if !iseeblood.sabnzbd.has_category(s)? {
+        fail .Refused {
+            service: iseeblood.sabnzbd.SERVICE.clone(),
+            detail: "it has no \"${iseeblood.sabnzbd.CATEGORY}\" category; add one under Config > Categories",
+        }
+    }
+    "${iseeblood.sabnzbd.jobs(s)?.len()} jobs in our category"
+}
+
+priv fn is_folder(path: str) -> bool needs { std.sys.Fs } {
+    let stat = std.sys.Fs.stat(path) ?? return false
+    stat.kind is .Dir
+}
