@@ -39,7 +39,7 @@ Put off on 2026-12-27; development goes on with stand-ins. Until these are done,
 `.github/workflows/build.yml` checks, builds and packs the program for Linux x86-64, Linux arm64 and macOS arm64 on every push. Each is tried before it is packed: it has to give its version, reach TMDB over HTTPS and serve its web page. A tag such as `v0.1.0` also publishes them with a `SHA256SUMS.txt`.
 
 - [ ] Publish the first release. Until a tag is pushed, that last step hasn't run.
-- [ ] Decide on a license. The repository is public and has none, so nobody else may use the code or the programs.
+- [x] A license: AGPL-3.0-only, chosen on 2026-12-27
 - [ ] Decide whether to publish a container image too, since jugularr is meant to run in Docker.
 
 **No Windows.** Blood's support for it is experimental. Of our 98 tests 3 failed there on 2026-12-27: moving a file into the library, paths with backslashes, and one database connection not seeing what another had written. The last could lose track of downloads.

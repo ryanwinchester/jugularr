@@ -22,7 +22,11 @@ name=jugularr-$version-$platform
 rm -rf dist
 mkdir -p "dist/$name"
 blood build jugularr.main -o "dist/$name/jugularr"
-cp README.md .env.example "dist/$name/"
+cp README.md LICENSE .env.example "dist/$name/"
+# The program holds code from Blood, whose license and notices have to come along.
+blood=$(dirname "$(readlink -f "$(command -v blood)")")
+mkdir "dist/$name/blood-notices"
+cp "$blood/LICENSE" "$blood/THIRD-PARTY-NOTICES.md" "$blood/UNICODE-LICENSE.txt" "dist/$name/blood-notices/"
 
 echo "== try it"
 program=$PWD/dist/$name/jugularr

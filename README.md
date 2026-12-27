@@ -63,3 +63,11 @@ There are no user accounts: anyone who can reach the port can use it. Keep it on
 `./scripts/check` runs every check, and GitHub runs it on every push. [ARCHITECTURE.md](ARCHITECTURE.md) explains the code, and [AGENTS.md](AGENTS.md) has the rules.
 
 To release, put the new version in `src/package.blood` and in `src/app/main.blood`, commit, and push a tag for it, such as `v0.1.0`. GitHub builds, tries and publishes the programs. `./scripts/package` does the same here for one platform, without publishing.
+
+## License
+
+Copyright (C) 2026 Ryan Winchester
+
+jugularr is free software under the [GNU Affero General Public License, version 3](LICENSE) (AGPL-3.0-only). It comes with no warranty. If you share a changed version, or let others use one over a network, you have to offer them its source too.
+
+The source is at <https://github.com/ryanwinchester/jugularr>. The released programs also hold code from [Blood](https://github.com/anomalyco/blood); its license and notices are in `blood-notices`.
