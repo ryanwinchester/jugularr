@@ -87,10 +87,10 @@ test "what is coming in is on the front page, and movies and shows can be seen a
         assert all.contains("Coming in") && all.contains("40%") && all.contains("cx='40%'") && all.contains("<path d='M0 36H20C")
         assert all.contains("&lt;script&gt;alert(1)") && !all.contains("<script>alert")
         let movies = get("/?show=movies").body_text()?
-        assert movies.contains("/title/1'") && movies.contains("<strong>Wings</strong>")
+        assert movies.contains("/title/1'") && movies.contains("<strong>Wings</strong><span>1927</span>")
         let shows = get("/?show=shows").body_text()?
-        assert shows.contains("0 of 2") && !shows.contains("<strong>Wings</strong>")
-        assert get("/?show=x").body_text()?.contains("<strong>Wings</strong>")
+        assert shows.contains("0 of 2") && !shows.contains(">Wings</strong>")
+        assert get("/?show=x").body_text()?.contains(">Wings</strong>")
     }
 }
 

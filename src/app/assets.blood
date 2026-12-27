@@ -87,7 +87,7 @@ button:hover, .button:hover { background: var(--track); color: var(--ink); }
 .flow { display: grid; grid-template-columns: minmax(0, 1fr) 240px; margin-right: calc(-1 * var(--edge)); }
 .flow ul { display: grid; gap: 16px; }
 .flow li { display: grid; grid-template-columns: minmax(0, 420px) 56px minmax(60px, 1fr); align-items: center; height: 72px; }
-.flow li a { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 16px; align-items: center; color: inherit; text-decoration: none; }
+.flow li a { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 16px; align-items: center; padding-right: 12px; color: inherit; text-decoration: none; }
 .flow .poster { border-radius: 5px; font-size: 1.25rem; }
 .flow strong { display: block; font-size: 1.125rem; font-weight: 600; }
 .flow strong, .flow .soft { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -107,13 +107,22 @@ button:hover, .button:hover { background: var(--track); color: var(--ink); }
 .tabs a:hover, .tabs [aria-current] { color: var(--ink); }
 .tabs [aria-current] { background: var(--raised); }
 .tabs span { color: var(--soft); font-weight: 400; }
-.wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 40px 24px; }
-.wall a { display: flex; flex-direction: column; gap: 4px; color: inherit; text-decoration: none; }
-.wall .poster { margin-bottom: 8px; transition: transform .18s ease-out; }
-.wall a:hover .poster { transform: translateY(-4px); }
-.wall strong { font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
-.wall .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; color: var(--soft); font-size: .875rem; }
-progress { appearance: none; display: block; width: 100%; height: 3px; margin: -7px 0 0; border: 0; border-radius: 2px; overflow: hidden; background: var(--track); }
+.wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 28px 24px; }
+/* The state lies on the poster, and a name has room for two lines, so all tiles are as high. The
+   rest of a longer name shows on hover, over what is below it. */
+.wall a { display: grid; grid-template: auto 12px 2.6rem / minmax(0, 1fr); color: inherit; text-decoration: none; }
+.wall a > * { grid-column: 1; }
+.wall .poster, .wall .state { grid-row: 1; transition: transform .18s ease-out; }
+.wall a:hover :is(.poster, .state) { transform: translateY(-4px); }
+.wall .state { place-self: end start; z-index: 1; gap: 6px; padding: 3px 10px 3px 8px; border-radius: 0 8px 0 8px; background: rgb(18 5 10 / .7); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); font-size: .8125rem; line-height: 18px; font-weight: 600; white-space: nowrap; }
+/* Lighter than elsewhere, to be read over a white poster. */
+.wall .grabbed { color: #ffb3ba; }
+.wall .waiting { color: #e3cbcf; }
+.wall .name { grid-row: 3; align-self: start; display: flex; align-items: first baseline; gap: 8px; color: var(--soft); font-size: .875rem; }
+.wall strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; flex: 1; min-width: 0; overflow: hidden; color: var(--ink); font-size: 1rem; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.wall a:is(:hover, :focus-visible) .name { position: relative; z-index: 2; padding-bottom: 8px; border-radius: 0 0 8px 8px; background: var(--page); }
+.wall a:is(:hover, :focus-visible) strong { -webkit-line-clamp: none; }
+progress { grid-row: 2; appearance: none; display: block; width: 100%; height: 3px; margin: 5px 0 0; border: 0; border-radius: 2px; overflow: hidden; background: var(--track); }
 progress::-webkit-progress-bar { background: var(--track); }
 progress::-webkit-progress-value { background: var(--blood); }
 progress::-moz-progress-bar { background: var(--blood); }
@@ -203,10 +212,11 @@ body:has(.first) header .find { display: none; }
     main { gap: 48px; }
     .flow { grid-template-columns: minmax(0, 1fr); margin-right: 0; }
     .flow li { grid-template-columns: minmax(0, 1fr) auto; gap: 12px; height: auto; margin-bottom: 12px; }
+    .flow li a { padding: 0; }
     .flow .line { grid-column: 1 / -1; }
     .percent { padding: 0; }
     .join { display: none; }
-    .wall { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 32px 16px; }
+    .wall { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 20px 16px; }
     .hits li { grid-template-columns: 80px minmax(0, 1fr); gap: 12px 20px; align-items: start; }
     .hits li > :last-child { grid-column: 2; justify-self: start; }
     .title { grid-template-columns: 104px minmax(0, 1fr); gap: 24px 20px; }

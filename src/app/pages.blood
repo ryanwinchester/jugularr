@@ -124,7 +124,7 @@ priv fn card(p: jugularr.store.Progress) -> html.Html {
         .Show => if have < total && (have > 0 || state is .Grabbed) { bar_of(have, total) } else { html.Html.empty() }
     }
     let year = if p.title.year is .Some(y) { html"<span>$y</span>" } else { html.Html.empty() }
-    html"<li><a href='/title/${p.id}'>${poster(p.title.name, p.title.poster)}$bar<strong>${p.title.name}</strong><span class='facts'>$year${mark(state, words)}</span></a></li>"
+    html"<li><a href='/title/${p.id}'>${poster(p.title.name, p.title.poster)}$bar<span class='name'><strong>${p.title.name}</strong>$year</span>${mark(state, words)}</a></li>"
 }
 
 priv fn bar_of(value: u64, max: u64) -> html.Html { html"<progress max='$max' value='$value' aria-hidden='true'></progress>" }
