@@ -1,12 +1,9 @@
-<div align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/logo/wordmark-dark.svg">
-    <img alt="jugularr" src="docs/logo/wordmark-light.svg" width="400">
-  </picture>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/logo/wordmark-dark.svg">
+  <img alt="jugularr" src="docs/logo/wordmark-light.svg" width="400">
+</picture>
 
 One app in place of Seerr, Sonarr, Radarr and Prowlarr, written in [Blood](https://github.com/anomalyco/blood).
-
-</div>
 
 > [!WARNING]
 > Early and unfinished. It has been tested with stand-ins for TMDB and Usenet, not yet with the real ones. See the [plan](docs/plan.md).
