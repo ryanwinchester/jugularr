@@ -7,3 +7,8 @@
 *.o
 *.obj
 /iseeblood
+.env
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
