@@ -1,0 +1,187 @@
+namespace iseeblood.rank
+
+/// One search result from the indexer.
+@derive(Eq, Show)
+pub struct Candidate {
+    pub guid: str,
+    pub name: str,
+    pub size_bytes: u64,
+    pub grabs: u64,
+    /// The indexer says the archive needs a password.
+    pub passworded: bool,
+}
+
+pub struct Wanted {
+    /// The title and its known aliases: `The Office`, `The Office US`.
+    pub titles: Vec<str>,
+    pub year: Option<u64>,
+    pub item: Item,
+    /// Running time of one movie or episode; 0 when unknown.
+    pub minutes: u64,
+    /// ISO 639-1 code of the original language.
+    pub language: str,
+}
+
+@derive(Copy, Eq, Show)
+pub enum Item {
+    Movie,
+    Episode { season: u64, episode: u64 },
+    Season { season: u64, episodes: u64 },
+}
+
+pub struct Profile {
+    /// Acceptable resolutions, best first.
+    pub resolutions: Vec<iseeblood.release.Resolution>,
+    /// Dubs in this language are as welcome as the original audio.
+    pub language: str,
+}
+
+pub fn Profile.default() -> Profile {
+    Profile { resolutions: [.P1080, .P720], language: "en" }
+}
+
+@derive(Eq, Show)
+pub struct Judged {
+    pub candidate: Candidate,
+    pub release: iseeblood.release.Release,
+    /// Why it can't be grabbed automatically. `None` for an acceptable release.
+    pub refusal: Option<Refusal>,
+}
+
+@derive(Copy, Eq, Show)
+pub enum Refusal {
+    Title,
+    Year,
+    Episode,
+    Extras,
+    Password,
+    Prerelease,
+    Disc,
+    ThreeD,
+    Language,
+    HardcodedSubtitles,
+    DolbyVisionOnly,
+    Source,
+    Resolution,
+    TooSmall,
+    TooLarge,
+}
+
+/// Judges every candidate: acceptable ones first, best to worst, then the refused ones in the order
+/// they came, for someone choosing by hand.
+pub fn rank(move candidates: Vec<Candidate>, wanted: Wanted, profile: Profile) -> Vec<Judged> {
+    let accepted: Vec<Judged> = []
+    let refused: Vec<Judged> = []
+    for candidate in move candidates {
+        let release = iseeblood.release.parse(candidate.name)
+        let refusal = refuse(candidate, release, wanted, profile)
+        let judged = Judged { candidate, release, refusal }
+        if judged.refusal.is_none() { accepted.push(judged) } else { refused.push(judged) }
+    }
+    accepted.sort_by({ (a: Judged, b: Judged) -> Ordering => compare(a, b, profile) })
+    for judged in move refused { accepted.push(judged) }
+    accepted
+}
+
+/// The first reason not to grab a release, starting with whether it is the right thing at all.
+pub fn refuse(c: Candidate, r: iseeblood.release.Release, wanted: Wanted, profile: Profile) -> Option<Refusal> {
+    let .Some(year_in_title) = match_title(r, wanted.titles) else { return .Some(.Title) }
+    let year: Option<u64> = if year_in_title { .None } else { r.year }
+    match (year, wanted.year) {
+        // Databases and releases disagree by a year around festivals and new year.
+        (.Some(got), .Some(want)) => { if got > want + 1 || want > got + 1 { return .Some(.Year) } }
+        // Remakes share a title, so a movie has to name its year. Shows seldom do.
+        (.None, .Some(_)) => { if wanted.item is .Movie { return .Some(.Year) } }
+        (_, .None) => {}
+    }
+    if !covers(r.numbering, wanted.item) { return .Some(.Episode) }
+    if r.extras { return .Some(.Extras) }
+    if c.passworded { return .Some(.Password) }
+    if r.source is .Prerelease { return .Some(.Prerelease) }
+    if r.source is .Disc { return .Some(.Disc) }
+    if r.three_d { return .Some(.ThreeD) }
+    if !speaks(r, wanted.language, profile.language) { return .Some(.Language) }
+    if r.hardsubs { return .Some(.HardcodedSubtitles) }
+    if r.range is .DolbyVision { return .Some(.DolbyVisionOnly) }
+    if r.source is .Unknown { return .Some(.Source) }
+    if !profile.resolutions.contains(r.resolution) { return .Some(.Resolution) }
+    refuse_size(c.size_bytes, r.resolution, wanted)
+}
+
+/// Whether the release carries one of the titles, and if so whether its year is part of that title:
+/// `Space.1999.S01E01` is `Space: 1999`, not a show called Space.
+priv fn match_title(r: iseeblood.release.Release, titles: Vec<str>) -> Option<bool> {
+    let key = iseeblood.release.title_key(r.title)
+    if key.is_empty() { return .None }
+    let dated = key.clone()
+    if r.year is .Some(y) { dated.push("$y") }
+    for title in titles {
+        let want = iseeblood.release.title_key(title)
+        if want == key { return .Some(false) }
+        if want == dated { return .Some(true) }
+    }
+    .None
+}
+
+priv fn covers(numbering: iseeblood.release.Numbering, item: Item) -> bool {
+    match item {
+        .Movie => numbering is .None,
+        .Episode { season, episode } => match numbering {
+            .Episodes { season: s, first, last } => s == season && first <= episode && episode <= last,
+            .None | .Season { .. } | .Other => false,
+        },
+        .Season { season, .. } => match numbering {
+            .Season { season: s } => s == season,
+            .None | .Episodes { .. } | .Other => false,
+        },
+    }
+}
+
+priv fn speaks(r: iseeblood.release.Release, original: str, preferred: str) -> bool {
+    r.languages.is_empty() || r.multi || r.languages.contains(original) || r.languages.contains(preferred)
+}
+
+/// Fakes are far too small for their running time, and mislabelled discs far too large.
+priv fn refuse_size(size_bytes: u64, resolution: iseeblood.release.Resolution, wanted: Wanted) -> Option<Refusal> {
+    let count = match wanted.item { .Season { episodes, .. } => episodes, .Movie | .Episode { .. } => 1 }
+    let minutes = std.u64.saturating_mul(wanted.minutes, count)
+    if minutes == 0 { return .None }
+    let rate = size_bytes / 1_000_000 / minutes
+    let (least, most): (u64, u64) = match resolution {
+        .P2160 => (20, 400)
+        .P1080 => (6, 160)
+        .P720 => (3, 90)
+        .Sd | .Unknown => (1, 40)
+    }
+    if rate < least { .Some(.TooSmall) } else if rate > most { .Some(.TooLarge) } else { .None }
+}
+
+/// Best first: resolution, then no dub beside the original audio, since players may start with the
+/// dub, then source, a corrected re-release, what others grabbed most, and last the larger file.
+priv fn compare(a: Judged, b: Judged, profile: Profile) -> Ordering {
+    let by_resolution = resolution_place(a, profile).cmp(resolution_place(b, profile))
+    let by_dub = dub_place(a.release).cmp(dub_place(b.release))
+    let by_source = source_place(a.release.source).cmp(source_place(b.release.source))
+    let by_proper = proper_place(a.release).cmp(proper_place(b.release))
+    by_resolution.then(by_dub).then(by_source).then(by_proper)
+        .then(b.candidate.grabs.cmp(a.candidate.grabs))
+        .then(b.candidate.size_bytes.cmp(a.candidate.size_bytes))
+}
+
+priv fn resolution_place(j: Judged, profile: Profile) -> u64 {
+    profile.resolutions.find_index({ r => r == j.release.resolution }) ?? profile.resolutions.len()
+}
+
+priv fn dub_place(r: iseeblood.release.Release) -> u64 { if r.multi { 1 } else { 0 } }
+
+priv fn proper_place(r: iseeblood.release.Release) -> u64 { if r.proper { 0 } else { 1 } }
+
+priv fn source_place(source: iseeblood.release.Source) -> u64 {
+    match source {
+        .BluRay | .WebDl | .Remux => 0
+        .WebRip => 1
+        .Hdtv => 2
+        .Dvd => 3
+        .Unknown | .Prerelease | .Disc => 4
+    }
+}

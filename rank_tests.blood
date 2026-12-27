@@ -1,0 +1,132 @@
+namespace iseeblood.rank
+
+priv fn found(name: str, megabytes: u64) -> Candidate {
+    Candidate { guid: name.clone(), name: name.clone(), size_bytes: megabytes * 1_000_000, grabs: 10, passworded: false }
+}
+
+priv fn movie(title: str, year: u64) -> Wanted {
+    Wanted { titles: [title.clone()], year: .Some(year), item: .Movie, minutes: 120, language: "en" }
+}
+
+priv fn episode(titles: Vec<str>, year: u64, season: u64, episode: u64) -> Wanted {
+    Wanted { titles: titles.clone(), year: .Some(year), item: .Episode { season, episode }, minutes: 45, language: "en" }
+}
+
+/// Why `name` would be refused, at a believable size.
+priv fn why(name: str, wanted: Wanted) -> Option<Refusal> {
+    let megabytes: u64 = match wanted.item { .Movie => 8_000, .Episode { .. } => 2_000, .Season { .. } => 20_000 }
+    refuse(found(name, megabytes), iseeblood.release.parse(name), wanted, Profile.default())
+}
+
+test "a movie needs its title and year" {
+    let wings = movie("Wings", 1927)
+    assert why("Wings.1927.1080p.BluRay.x264-GRP", wings) == .None
+    assert why("Wings.1928.1080p.BluRay.x264-GRP", wings) == .None
+    assert why("Wings.1926.1080p.BluRay.x264-GRP", wings) == .None
+    assert why("Wings.1929.1080p.BluRay.x264-GRP", wings) == .Some(.Year)
+    assert why("Wings.1925.1080p.BluRay.x264-GRP", wings) == .Some(.Year)
+    assert why("Wings.1966.1080p.BluRay.x264-GRP", wings) == .Some(.Year)
+    assert why("Wings.1080p.BluRay.x264-GRP", wings) == .Some(.Year)
+    assert why("Wings.Part.Two.1929.1080p.BluRay.x264-GRP", wings) == .Some(.Title)
+    assert why("Wings.1927.S01E01.1080p.WEB.H264-GRP", wings) == .Some(.Episode)
+    assert why("1080p.BluRay.x264-GRP", wings) == .Some(.Title)
+}
+
+test "a show may leave its year out but not get it wrong" {
+    let show = episode(["The Office", "The Office US"], 2005, 9, 25)
+    assert why("The.Office.S09E25.1080p.WEB.H264-GRP", show) == .None
+    assert why("The.Office.US.S09E25.1080p.WEB.H264-GRP", show) == .None
+    assert why("The.Office.2001.S09E25.1080p.WEB.H264-GRP", show) == .Some(.Year)
+    assert why("The.Office.UK.S09E25.1080p.WEB.H264-GRP", show) == .Some(.Title)
+}
+
+test "a year can belong to the title" {
+    let show = episode(["Space: 1999"], 1975, 1, 22)
+    assert why("Space.1999.S01E22.1080p.BluRay.x264-GRP", show) == .None
+    assert why("Space.S01E22.1080p.BluRay.x264-GRP", show) == .Some(.Title)
+}
+
+test "episodes and seasons cover what was asked for" {
+    let one = episode(["Man with a Camera"], 1958, 2, 3)
+    assert why("Man.with.a.Camera.S02E03.1080p.WEB.H264-GRP", one) == .None
+    assert why("Man.with.a.Camera.S02E02-E04.1080p.WEB.H264-GRP", one) == .None
+    assert why("Man.with.a.Camera.S02E04.1080p.WEB.H264-GRP", one) == .Some(.Episode)
+    assert why("Man.with.a.Camera.S01E03.1080p.WEB.H264-GRP", one) == .Some(.Episode)
+    assert why("Man.with.a.Camera.S02.1080p.WEB.H264-GRP", one) == .Some(.Episode)
+
+    let season = Wanted { titles: ["Man with a Camera"], year: .Some(1958), item: .Season { season: 2, episodes: 10 }, minutes: 45, language: "en" }
+    assert why("Man.with.a.Camera.S02.1080p.WEB.H264-GRP", season) == .None
+    assert why("Man.with.a.Camera.S02E03.1080p.WEB.H264-GRP", season) == .Some(.Episode)
+    assert why("Man.with.a.Camera.S01-S02.1080p.WEB.H264-GRP", season) == .Some(.Episode)
+    assert why("Man.with.a.Camera.S02.EXTRAS.1080p.WEB.H264-GRP", season) == .Some(.Extras)
+}
+
+test "dubs are refused unless the original audio is there" {
+    let wings = movie("Wings", 1927)
+    assert why("Wings.1927.GERMAN.1080p.BluRay.x264-GRP", wings) == .Some(.Language)
+    assert why("Wings.1927.German.DL.1080p.BluRay.x264-GRP", wings) == .None
+    assert why("Wings.1927.iTA.ENG.1080p.BluRay.x264-GRP", wings) == .None
+    assert why("The.Vampire.Diaries.S01E11.FRENCH.LD.720p.WEB.H264-GRP", episode(["The Vampire Diaries"], 2009, 1, 11)) == .Some(.Language)
+
+    let amelie = Wanted { titles: ["Amélie"], year: .Some(2001), item: .Movie, minutes: 122, language: "fr" }
+    assert why("Amelie.2001.FRENCH.1080p.BluRay.x264-GRP", amelie) == .None
+    assert why("Amelie.2001.GERMAN.1080p.BluRay.x264-GRP", amelie) == .Some(.Language)
+}
+
+test "things that won't play well are refused" {
+    let wings = movie("Wings", 1927)
+    assert why("Wings.1927.1080p.HDTS.x264-GRP", wings) == .Some(.Prerelease)
+    assert why("Wings.1927.COMPLETE.BLURAY-GRP", wings) == .Some(.Disc)
+    assert why("Wings.1927.3D.1080p.BluRay.x264-GRP", wings) == .Some(.ThreeD)
+    assert why("Wings.1927.HC.1080p.WEB.H264-GRP", wings) == .Some(.HardcodedSubtitles)
+    assert why("Wings.1927.DV.1080p.WEB.H265-GRP", wings) == .Some(.DolbyVisionOnly)
+    assert why("Wings.1927.DV.HDR.1080p.WEB.H265-GRP", wings) == .None
+    assert why("Wings.1927.2160p.WEB.H265-GRP", wings) == .Some(.Resolution)
+    assert why("Wings.1927.1080p.x264-GRP", wings) == .Some(.Source)
+    let locked = Candidate { passworded: true, ..found("Wings.1927.1080p.BluRay.x264-GRP", 8_000) }
+    assert refuse(locked, iseeblood.release.parse(locked.name), wings, Profile.default()) == .Some(.Password)
+}
+
+test "sizes have to suit the running time" {
+    let name = "Wings.1927.1080p.BluRay.x264-GRP"
+    let r = iseeblood.release.parse(name)
+    let wings = movie("Wings", 1927)
+    assert refuse(found(name, 50), r, wings, Profile.default()) == .Some(.TooSmall)
+    assert refuse(found(name, 60_000), r, wings, Profile.default()) == .Some(.TooLarge)
+    let unknown = Wanted { minutes: 0, ..movie("Wings", 1927) }
+    assert refuse(found(name, 50), r, unknown, Profile.default()) == .None
+    let absurd = Wanted { minutes: std.u64.MAX, item: .Season { season: 1, episodes: std.u64.MAX }, ..movie("Wings", 1927) }
+    let pack = iseeblood.release.parse("Wings.S01.1080p.BluRay.x264-GRP")
+    assert refuse(Candidate { size_bytes: std.u64.MAX, ..found(name, 1) }, pack, absurd, Profile.default()) == .Some(.TooSmall)
+}
+
+test "best first, then the refused with their reasons" {
+    let names = [
+        "Wings.1927.720p.BluRay.x264-GRP"
+        "Wings.1927.1080p.HDTV.x264-GRP"
+        "Wings.1927.GERMAN.1080p.BluRay.x264-GRP"
+        "Wings.1927.German.DL.1080p.BluRay.x264-GRP"
+        "Wings.1927.1080p.WEBRip.x264-GRP"
+        "Wings.1927.1080p.BluRay.x264-GRP"
+        "Wings.1927.PROPER.1080p.BluRay.x264-GRP"
+    ]
+    let ranked = rank([found(n, 8_000) for n in names], movie("Wings", 1927), Profile.default())
+    assert [j.candidate.name.clone() for j in ranked] == [
+        "Wings.1927.PROPER.1080p.BluRay.x264-GRP"
+        "Wings.1927.1080p.BluRay.x264-GRP"
+        "Wings.1927.1080p.WEBRip.x264-GRP"
+        "Wings.1927.1080p.HDTV.x264-GRP"
+        "Wings.1927.German.DL.1080p.BluRay.x264-GRP"
+        "Wings.1927.720p.BluRay.x264-GRP"
+        "Wings.1927.GERMAN.1080p.BluRay.x264-GRP"
+    ]
+    assert ranked[6].refusal == .Some(.Language)
+}
+
+test "between equals, the most grabbed wins, then the largest" {
+    let popular = Candidate { grabs: 500, ..found("Wings.1927.1080p.BluRay.x264-AAA", 7_000) }
+    let large = found("Wings.1927.1080p.BluRay.x264-BBB", 9_000)
+    let small = found("Wings.1927.1080p.BluRay.x264-CCC", 8_000)
+    let ranked = rank([small, large, popular], movie("Wings", 1927), Profile.default())
+    assert [(j.release.group ?? "").clone() for j in ranked] == ["AAA", "BBB", "CCC"]
+}

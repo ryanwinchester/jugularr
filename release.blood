@@ -1,0 +1,539 @@
+namespace iseeblood.release
+
+/// What a release name says about the file behind it. Names come from strangers, so parsing never
+/// fails: anything unrecognised is left `Unknown`, `None` or empty for `iseeblood.rank` to refuse.
+@derive(Eq, Show)
+pub struct Release {
+    /// Lowercase words, accents folded, without the year: `blade runner 2049`.
+    pub title: str,
+    pub year: Option<u64>,
+    pub numbering: Numbering,
+    pub resolution: Resolution,
+    pub source: Source,
+    pub codec: Codec,
+    pub range: Range,
+    /// ISO 639-1 codes of the languages named. Empty means nothing was said, which by convention
+    /// is the original language.
+    pub languages: Vec<str>,
+    /// Carries the original audio next to a dub (`MULTi`, `DUAL`, `German.DL`).
+    pub multi: bool,
+    /// Subtitles burned into the picture.
+    pub hardsubs: bool,
+    pub three_d: bool,
+    /// Bonus material or a sample rather than the thing itself.
+    pub extras: bool,
+    /// A corrected re-release: `PROPER`, `REPACK`, `RERIP`.
+    pub proper: bool,
+    pub group: Option<str>,
+}
+
+@derive(Copy, Eq, Show)
+pub enum Numbering {
+    /// No season or episode: a movie.
+    None,
+    Season { season: u64 },
+    /// `first == last` for a single episode.
+    Episodes { season: u64, first: u64, last: u64 },
+    /// Numbered in a way we don't follow: by date, several seasons, or episode only.
+    Other,
+}
+
+@derive(Copy, Eq, Show)
+pub enum Resolution { Unknown, Sd, P720, P1080, P2160 }
+
+@derive(Copy, Eq, Show)
+pub enum Source {
+    Unknown,
+    /// Filmed in or leaked from a cinema, or a screener.
+    Prerelease,
+    Dvd,
+    Hdtv,
+    WebRip,
+    WebDl,
+    BluRay,
+    Remux,
+    /// A whole disc image or folder, not a single playable file.
+    Disc,
+}
+
+@derive(Copy, Eq, Show)
+pub enum Codec { Unknown, Xvid, H264, H265, Av1 }
+
+@derive(Copy, Eq, Show)
+pub enum Range {
+    Sdr,
+    /// Any HDR10-compatible release, including Dolby Vision with an HDR10 fallback.
+    Hdr,
+    /// Dolby Vision with no fallback named: wrong colours on screens without it.
+    DolbyVision,
+}
+
+/// One word of a name, folded to lowercase.
+priv struct Word {
+    text: str,
+    /// Whether a dash came before it.
+    dash: bool,
+    /// Written with two or more capitals, as in `FRENCH` or `iTALiAN`.
+    loud: bool,
+}
+
+/// Where a season or episode marker sits in the words, `from..to`.
+@derive(Copy)
+priv struct Marker { numbering: Numbering, from: u64, to: u64 }
+
+pub fn parse(name: str) -> Release {
+    let bare = strip_extension(name.trim())
+    let (stem, group) = split_group(bare)
+    let words = split_words(stem)
+    let strong = find_strong(words, 1)
+    let marker = find_marker(words)
+
+    let numbering = Numbering.None
+    let year: Option<u64> = .None
+    let title_end = strong
+    let tags_from = strong
+    if marker is .Some(m) {
+        numbering = m.numbering
+        title_end = m.from
+        if m.from > 1 && year_of(words[m.from - 1].text) is .Some(y) {
+            year = .Some(y)
+            title_end = m.from - 1
+        }
+        // An episode title may follow the marker, so only the tags that run up to the first
+        // unmistakable one count: `The.French.Connection.1080p` is not in French.
+        tags_from = tags_before(words, m.to, find_strong(words, m.to))
+    } else {
+        // The last year before the quality tags: `Space.1999.Breakaway.1975.1080p`.
+        for i in 1..strong {
+            if year_of(words[i].text) is .Some(y) {
+                year = .Some(y)
+                title_end = i
+                tags_from = i + 1
+            }
+        }
+    }
+
+    let title = ""
+    for i in 0..title_end {
+        if i > 0 { title.push(" ") }
+        title.push(words[i].text)
+    }
+    // A tag we don't know (`FRENCH.LD.DVDRip`) must not hide a dub. Episode titles aren't written in
+    // capitals, so a loud language there is a tag too.
+    let languages: Vec<str> = []
+    if marker is .Some(m) {
+        for i in m.to..tags_from {
+            if words[i].loud && language_of(words[i].text) is .Some(code) { add_language(mut languages, code) }
+        }
+    }
+    read_tags(words, tags_from, Release {
+        title, year, numbering, group, languages,
+        resolution: .Unknown, source: .Unknown, codec: .Unknown, range: .Sdr,
+        multi: false, hardsubs: false, three_d: false, extras: false, proper: false,
+    })
+}
+
+/// A title reduced to what two spellings of it share: `Spider-Man` and `Spider Man`, `Amélie` and
+/// `Amelie`, `S.W.A.T.` and `SWAT`.
+pub fn title_key(title: str) -> str {
+    let key = ""
+    for word in split_words(title) { key.push(word.text) }
+    key
+}
+
+priv fn read_tags(words: Vec<Word>, from: u64, move r: Release) -> Release {
+    let web = false
+    let webrip = false
+    let bluray = false
+    let remux = false
+    let hdtv = false
+    let dvd = false
+    let disc = false
+    let prerelease = false
+    let complete = false
+    let avc = false
+    let encoded = false
+    let hdr = false
+    let dolby = false
+    for i in from..words.len() {
+        let w: view str = words[i].text
+        let before: view str = if i > from { words[i - 1].text } else { "" }
+        match w {
+            "2160p" | "4k" | "3840x2160" => { r.resolution = .P2160 }
+            "1080p" | "1080i" | "1920x1080" => { r.resolution = .P1080 }
+            "720p" | "1280x720" => { r.resolution = .P720 }
+            "576p" | "540p" | "480p" | "480i" | "360p" => { r.resolution = .Sd }
+
+            "web" | "webdl" | "webhd" => { web = true }
+            "webrip" | "hdrip" | "webdlrip" => { webrip = true }
+            "bluray" | "bdrip" | "brrip" | "bd" | "bdmux" | "bd5" | "bd9" | "hddvd" => { bluray = true }
+            "remux" | "bdremux" => { remux = true }
+            "hdtv" | "pdtv" | "dsr" | "dvb" | "tvrip" | "hdtvrip" | "sdtv" | "ahdtv" => { hdtv = true }
+            "dvdrip" | "dvd" | "dvdmux" | "dvdivx" => { dvd = true }
+            "dvd5" | "dvd9" | "dvdr" | "bdmv" | "bd25" | "bd50" | "bd66" | "bd100" | "mbluray" => { disc = true }
+            "cam" | "camrip" | "hdcam" | "hqcam" | "ts" | "hdts" | "telesync" | "tc" | "hdtc"
+            | "telecine" | "scr" | "dvdscr" | "screener" | "predvd" | "predvdrip" | "workprint" => {
+                prerelease = true
+            }
+
+            "x264" | "h264" => { r.codec = .H264; encoded = true }
+            "avc" => { r.codec = .H264; avc = true }
+            "x265" | "h265" => { r.codec = .H265; encoded = true }
+            "hevc" => { r.codec = .H265 }
+            "av1" => { r.codec = .Av1; encoded = true }
+            "xvid" | "divx" => { r.codec = .Xvid; encoded = true }
+            "264" if before == "h" || before == "x" => { r.codec = .H264; encoded = true }
+            "265" if before == "h" || before == "x" => { r.codec = .H265; encoded = true }
+
+            "hdr" | "hdr10" | "hdr10plus" | "hdr10p" | "hlg" => { hdr = true }
+            "dv" | "dovi" => { dolby = true }
+            "vision" if before == "dolby" => { dolby = true }
+
+            "rip" if before == "web" => { webrip = true }
+            "rip" if before == "bd" || before == "br" => { bluray = true }
+            "rip" if before == "dvd" => { dvd = true }
+            "ray" if before == "blu" => { bluray = true }
+
+            "multi" | "dual" | "dubdual" | "ml" => { r.multi = true }
+            "dl" if before != "web" => { r.multi = true }
+            "hc" | "korsub" | "hardsub" | "hardsubs" | "hardcoded" | "subbed" | "swesub" => { r.hardsubs = true }
+            "vostfr" | "subfrench" => { r.hardsubs = true }
+            "3d" | "hsbs" | "sbs" | "htab" | "hou" => { r.three_d = true }
+            "extras" | "bonus" | "sample" | "featurettes" | "trailer"
+            // Subtitles or a repair for a release, without the video.
+            | "subpack" | "dirfix" | "nfofix" | "samplefix" | "prooffix" | "syncfix" => { r.extras = true }
+            "proper" | "repack" | "rerip" => { r.proper = true }
+            "complete" => { complete = true }
+            _ => {
+                if language_of(w) is .Some(code) { add_language(mut r.languages, code) }
+            }
+        }
+    }
+
+    // `COMPLETE.BLURAY` and a bare `BluRay.AVC` name the untouched disc. A season marked COMPLETE
+    // that names its encoder is an ordinary pack.
+    if bluray && !remux && !encoded && (complete || avc) { disc = true }
+    r.source = if prerelease { Source.Prerelease }
+        else if disc { Source.Disc }
+        else if remux { Source.Remux }
+        else if webrip { Source.WebRip }
+        else if web { Source.WebDl }
+        else if bluray { Source.BluRay }
+        else if hdtv { Source.Hdtv }
+        else if dvd { Source.Dvd }
+        else { Source.Unknown }
+    // Names only leave the resolution out when it is standard definition.
+    if r.resolution is .Unknown && r.source is .Dvd | .Hdtv | .WebRip | .WebDl | .BluRay {
+        r.resolution = .Sd
+    }
+    r.range = if hdr { Range.Hdr } else if dolby { Range.DolbyVision } else { Range.Sdr }
+    r
+}
+
+priv fn add_language(mut languages: Vec<str>, code: str) {
+    if !languages.contains(code) { languages.push(code.clone()) }
+}
+
+/// The first word at or after `from` that no title would contain, or the end.
+priv fn find_strong(words: Vec<Word>, from: u64) -> u64 {
+    for i in from..words.len() {
+        let w: view str = words[i].text
+        let next: view str = if i + 1 < words.len() { words[i + 1].text } else { "" }
+        let strong = match w {
+            "2160p" | "1080p" | "1080i" | "720p" | "576p" | "540p" | "480p" | "480i" | "360p"
+            | "3840x2160" | "1920x1080" | "1280x720"
+            | "webdl" | "webrip" | "webhd" | "hdrip" | "webdlrip" | "bluray" | "bdrip" | "brrip"
+            | "remux" | "bdremux" | "bdmv" | "mbluray" | "hdtv" | "pdtv" | "dsr" | "tvrip" | "hdtvrip" | "ahdtv"
+            | "dvdrip" | "dvdivx" | "dvb" | "bd5" | "bd9" | "hddvd" | "dvd5" | "dvd9" | "dvdr" | "dvdscr" | "camrip" | "hdcam" | "hdts" | "telesync"
+            | "hdtc" | "telecine" | "x264" | "h264" | "x265" | "h265" | "hevc" | "xvid" | "divx" => true
+            "web" => next == "dl" || next == "rip"
+            "blu" => next == "ray"
+            "h" | "x" => next == "264" || next == "265"
+            _ => false
+        }
+        if strong { return i }
+    }
+    words.len()
+}
+
+/// Walks back from `strong` over words that are tags themselves, no further than `floor`.
+priv fn tags_before(words: Vec<Word>, floor: u64, strong: u64) -> u64 {
+    if strong == words.len() { return floor }
+    let at = strong
+    while at > floor && is_tag(words[at - 1].text) { at -= 1 }
+    at
+}
+
+priv fn is_tag(w: str) -> bool {
+    match w {
+        "web" | "dl" | "ml" | "ld" | "md" | "ac3" | "dts" | "aac" | "multi" | "dual" | "complete" | "internal" | "proper" | "repack" | "rerip" | "real"
+        | "readnfo" | "remastered" | "extended" | "uncut" | "unrated" | "limited" | "ws" | "fs" | "pal"
+        | "ntsc" | "uhd" | "4k" | "hdr" | "hdr10" | "hlg" | "dv" | "dovi" | "subbed" | "dubbed" | "hc"
+        | "extras" | "bonus" | "sample" | "3d" | "cam" | "ts" | "tc" | "scr" | "dvd" | "bd" | "custom"
+        | "amzn" | "nf" | "dsnp" | "hmax" | "max" | "atvp" | "hulu" | "pcok" | "pmtp" | "ip" => true
+        _ => language_of(w).is_some()
+    }
+}
+
+priv fn find_marker(words: Vec<Word>) -> Option<Marker> {
+    for i in 0..words.len() {
+        let w: view str = words[i].text
+        if season_word(w) is .Some(n) { return .Some(extend_marker(words, i, i + 1, n)) }
+        if w == "season" && i > 0 && i + 1 < words.len() {
+            if number_of(words[i + 1].text, 2) is .Some(season) {
+                return .Some(extend_marker(words, i, i + 2, .Season { season }))
+            }
+        }
+        if i > 0 && i + 2 < words.len() && year_of(w).is_some() && is_month_day(words[i + 1].text, words[i + 2].text) {
+            return .Some(Marker { numbering: .Other, from: i, to: i + 3 })
+        }
+    }
+    // An episode with no season, `E1377` or `EP04`, tried last because titles are likelier to look
+    // like one.
+    for i in 1..words.len() {
+        let w: view str = words[i].text
+        let digits: u64 = if w.starts_with("ep") { 2 } else { 1 }
+        if w.starts_with("e") && w.len() > 2 && number_of(w[digits..w.len()], 4).is_some() {
+            return .Some(Marker { numbering: .Other, from: i, to: i + 1 })
+        }
+    }
+    .None
+}
+
+/// Takes in what follows a season: its episode (`S01.E02`), the end of a range (`S01E02-E03`,
+/// `S01E02-03`), or further seasons (`S01-S03`).
+priv fn extend_marker(words: Vec<Word>, from: u64, to: u64, numbering: Numbering) -> Marker {
+    let end = to
+    let found = numbering
+    while end < words.len() {
+        let w: view str = words[end].text
+        let episode: Option<u64> = if w.starts_with("e") { number_of(w[1..w.len()], 4) } else { .None }
+        match found {
+            .Season { season } => {
+                if episode is .Some(n) {
+                    found = .Episodes { season, first: n, last: n }
+                } else if season_word(w) is .Some(_) || (words[end].dash && number_of(w, 2).is_some()) {
+                    found = .Other
+                } else if w == "episode" && end + 1 < words.len() && number_of(words[end + 1].text, 4) is .Some(n) {
+                    found = .Episodes { season, first: n, last: n }
+                    end += 1
+                } else { break }
+            }
+            .Episodes { season, first, last } => {
+                let next: Option<u64> = if episode.is_some() { episode }
+                    else if words[end].dash { number_of(w, 3) }
+                    else { .None }
+                let .Some(n) = next else { break }
+                if n <= last { break }
+                found = .Episodes { season, first, last: n }
+            }
+            .None | .Other => { break }
+        }
+        end += 1
+    }
+    Marker { numbering: found, from, to: end }
+}
+
+/// `s01`, `s01e02`, `s01e02e03`, `s01d02` (a disc of a season) or `1x02`.
+priv fn season_word(w: str) -> Option<Numbering> {
+    let is_s = w.starts_with("s")
+    let start: u64 = if is_s { 1 } else { 0 }
+    let at = digits_end(w, start)
+    let season = number_of(w[start..at], if is_s { 4 } else { 2 })?
+    if at == w.len() { return if is_s { Option.Some(Numbering.Season { season }) } else { Option.None } }
+    if is_s && w.byte(at) == 'd' {
+        let _ = number_of(w[at + 1..w.len()], 2)?
+        return .Some(.Season { season })
+    }
+    let mark: u8 = if is_s { 'e' } else { 'x' }
+    let first: Option<u64> = .None
+    let last: u64 = 0
+    while at < w.len() {
+        if w.byte(at) != mark { return .None }
+        let end = digits_end(w, at + 1)
+        // `1x02`, never `16x9`.
+        if !is_s && end - at < 3 { return .None }
+        last = number_of(w[at + 1..end], if is_s { 4 } else { 3 })?
+        if first.is_none() { first = .Some(last) }
+        at = end
+    }
+    let start_at = first?
+    .Some(.Episodes { season, first: start_at, last: std.num.max(start_at, last) })
+}
+
+priv fn digits_end(w: str, from: u64) -> u64 {
+    std.text.skip_bytes(w, from, { b => std.text.is_ascii_digit(b) })
+}
+
+/// A word that is all digits, at most `max_digits` of them.
+priv fn number_of(w: str, max_digits: u64) -> Option<u64> {
+    if w.is_empty() || w.len() > max_digits || digits_end(w, 0) != w.len() { return .None }
+    .Some(std.num.parse_u64(w) ?? return .None)
+}
+
+priv fn year_of(w: str) -> Option<u64> {
+    let year = number_of(w, 4)?
+    if year >= 1900 && year < 2100 { .Some(year) } else { .None }
+}
+
+priv fn is_month_day(month: str, day: str) -> bool {
+    if month.len() != 2 || day.len() != 2 { return false }
+    match (number_of(month, 2), number_of(day, 2)) {
+        (.Some(m), .Some(d)) => m >= 1 && m <= 12 && d >= 1 && d <= 31,
+        _ => false,
+    }
+}
+
+priv fn language_of(w: str) -> Option<str> {
+    let code = match w {
+        "english" | "eng" => "en"
+        "german" | "ger" => "de"
+        "french" | "fr" | "truefrench" | "vff" | "vfq" | "vf2" | "vostfr" | "subfrench" => "fr"
+        "italian" | "ita" => "it"
+        "spanish" | "castellano" | "latino" | "esp" | "spa" => "es"
+        "polish" | "pl" | "pldub" => "pl"
+        "czech" | "cz" => "cs"
+        "slovak" => "sk"
+        "danish" => "da"
+        "swedish" | "swe" | "swesub" => "sv"
+        "norwegian" => "no"
+        "finnish" => "fi"
+        "icelandic" => "is"
+        "dutch" | "flemish" | "nl" => "nl"
+        "hungarian" | "hun" => "hu"
+        "russian" | "rus" => "ru"
+        "ukrainian" | "ukr" => "uk"
+        "portuguese" | "brazilian" | "ptbr" => "pt"
+        "romanian" => "ro"
+        "bulgarian" => "bg"
+        "croatian" => "hr"
+        "serbian" => "sr"
+        "greek" => "el"
+        "turkish" => "tr"
+        "hebrew" => "he"
+        "arabic" => "ar"
+        "japanese" | "jpn" => "ja"
+        "korean" | "kor" | "korsub" => "ko"
+        "chinese" | "mandarin" | "cantonese" => "zh"
+        "thai" => "th"
+        "vietnamese" => "vi"
+        "hindi" => "hi"
+        "tamil" => "ta"
+        "telugu" => "te"
+        "malayalam" => "ml"
+        "kannada" => "kn"
+        "bengali" => "bn"
+        "punjabi" => "pa"
+        _ => ""
+    }
+    if code.is_empty() { .None } else { .Some(code.clone()) }
+}
+
+priv fn strip_extension(name: str) -> str {
+    let lower = std.text.ascii_lower_str(name)
+    for ext in [".mkv", ".mp4", ".avi", ".m4v", ".wmv", ".nzb"] {
+        if lower.ends_with(ext) { return name[0..name.len() - ext.len()].clone() }
+    }
+    name.clone()
+}
+
+/// Splits off `-GROUP`, so that a group called MULTi or CAM isn't read as a tag. Only counts after a
+/// quality tag: the `Man` of `Ant-Man` is no group.
+priv fn split_group(name: str) -> (str, Option<str>) {
+    let stem = name.clone()
+    let group: Option<str> = .None
+    while group.is_none() {
+        let dash = std.text.rfind(stem, "-") ?? break
+        let head = stem[0..dash].clone()
+        let tail = stem[dash + 1..stem.len()].clone()
+        let words = split_words(head)
+        if find_strong(words, 1) == words.len() { break }
+        // Added by whoever reposted it, after the real group.
+        if !is_repost(std.text.ascii_lower_str(tail)) {
+            if !is_group(tail) { break }
+            group = .Some(tail)
+        }
+        stem = head
+    }
+    (stem, group)
+}
+
+priv fn is_group(tail: str) -> bool {
+    let plain = std.text.skip_bytes(tail, 0, { b => std.text.is_ascii_alnum(b) || b == '_' })
+    if tail.is_empty() || plain != tail.len() { return false }
+    match std.text.ascii_lower_str(tail) {
+        // The second half of WEB-DL, BD-Rip, Blu-Ray or DTS-HD.
+        "dl" | "rip" | "ray" | "hd" => false
+        _ => true
+    }
+}
+
+priv fn is_repost(suffix: str) -> bool {
+    match suffix {
+        "asrequested" | "obfuscated" | "scrambled" | "xpost" | "postbot" | "nzbgeek" | "buymore"
+        | "whiterev" | "rakuvfinhel" | "alternativetorequested" | "chamele0n" | "gerov" => true
+        _ => false
+    }
+}
+
+/// Lowercases, folds accents, drops apostrophes, spells out `&`, and splits on everything else that
+/// isn't a letter or digit.
+priv fn split_words(name: str) -> Vec<Word> {
+    let words: Vec<Word> = []
+    let text = ""
+    let dash = false
+    let capitals: u64 = 0
+    for c in name.chars() {
+        // Curly quotes vanish like straight ones.
+        if c == '\'' || c == '`' || (c >= 0x2018 && c <= 0x201F) { continue }
+        let lower = std.text.lower_char(c)
+        if is_letter(lower) {
+            if lower != c { capitals += 1 }
+            push_folded(mut text, lower)
+            continue
+        }
+        if !text.is_empty() {
+            words.push(Word { text: std.mem.take(mut text), dash, loud: capitals >= 2 })
+        }
+        capitals = 0
+        dash = c == '-'
+        if c == '&' { words.push(Word { text: "and", dash: false, loud: false }) }
+    }
+    if !text.is_empty() { words.push(Word { text, dash, loud: capitals >= 2 }) }
+    words
+}
+
+/// Letters, digits and combining accents. Everything else separates words.
+priv fn is_letter(c: u32) -> bool {
+    if c < 128 { return std.text.is_ascii_alnum(c.to_u8()) }
+    c >= 0xC0 && !(c >= 0x2000 && c < 0x2070)
+}
+
+/// Appends a lowercase letter without its accent.
+priv fn push_folded(mut out: str, c: u32) {
+    let plain = match c {
+        // Combining accents.
+        _ if c >= 0x300 && c < 0x370 => ""
+        0xE0 | 0xE1 | 0xE2 | 0xE3 | 0xE4 | 0xE5 | 0x101 | 0x103 | 0x105 => "a"
+        0xE6 => "ae"
+        0xE7 | 0x107 | 0x109 | 0x10B | 0x10D => "c"
+        0xF0 | 0x10F | 0x111 => "d"
+        0xE8 | 0xE9 | 0xEA | 0xEB | 0x113 | 0x115 | 0x117 | 0x119 | 0x11B => "e"
+        0x11D | 0x11F | 0x121 | 0x123 => "g"
+        0xEC | 0xED | 0xEE | 0xEF | 0x129 | 0x12B | 0x12D | 0x12F | 0x131 => "i"
+        0x13A | 0x13C | 0x13E | 0x142 => "l"
+        0xF1 | 0x144 | 0x146 | 0x148 => "n"
+        0xF2 | 0xF3 | 0xF4 | 0xF5 | 0xF6 | 0xF8 | 0x14D | 0x14F | 0x151 => "o"
+        0x153 => "oe"
+        0x155 | 0x157 | 0x159 => "r"
+        0x15B | 0x15D | 0x15F | 0x161 | 0x219 => "s"
+        0xDF => "ss"
+        0xFE => "th"
+        0x163 | 0x165 | 0x21B => "t"
+        0xF9 | 0xFA | 0xFB | 0xFC | 0x169 | 0x16B | 0x16D | 0x16F | 0x171 | 0x173 => "u"
+        0xFD | 0xFF => "y"
+        0x17A | 0x17C | 0x17E => "z"
+        _ => { std.text.push_scalar(mut out, c); "" }
+    }
+    out.push(plain)
+}

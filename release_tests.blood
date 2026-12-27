@@ -1,0 +1,169 @@
+namespace iseeblood.release
+
+/// A parse on one line, so a table row can say everything a name should mean:
+/// `title (year) S01E02 | P1080 WebDl H264 Hdr | de+ | flags`.
+priv fn brief(name: str) -> str {
+    let r = parse(name)
+    let out = r.title.clone()
+    if r.year is .Some(y) { out.push(" ($y)") }
+    match r.numbering {
+        .None => {}
+        .Season { season } => { out.push(" S$season") }
+        .Episodes { season, first, last } => {
+            out.push(" S${season}E$first")
+            if last != first { out.push("-$last") }
+        }
+        .Other => { out.push(" other") }
+    }
+    out.push(" | ${tail(std.text.show(r.resolution))} ${tail(std.text.show(r.source))} ${tail(std.text.show(r.codec))}")
+    if r.range != .Sdr { out.push(" ${tail(std.text.show(r.range))}") }
+    if !r.languages.is_empty() || r.multi {
+        out.push(" | ${std.text.join(r.languages, ",")}")
+        if r.multi { out.push("+") }
+    }
+    let flags: Vec<str> = []
+    if r.hardsubs { flags.push("hardsubs") }
+    if r.three_d { flags.push("3d") }
+    if r.extras { flags.push("extras") }
+    if r.proper { flags.push("proper") }
+    if !flags.is_empty() { out.push(" | ${std.text.join(flags, ",")}") }
+    out
+}
+
+/// `Resolution.P1080` as `P1080`.
+priv fn tail(shown: str) -> str {
+    let dot = std.text.rfind(shown, ".") ?? return shown.clone()
+    shown[dot + 1..shown.len()].clone()
+}
+
+priv fn check_all(rows: [(str, str)]) needs { std.test.Asserts } {
+    for row in rows { std.test.assert_eq(row.0, brief(row.0), row.1) }
+}
+
+test "movies" {
+    check_all([
+        ("Schindlers.List.1993.iNTERNAL.1080p.BluRay.x264-MOOVEE", "schindlers list (1993) | P1080 BluRay H264")
+        ("Gary.Gulman.Grandiloquent.2026.720p.WEB.H264-AFO", "gary gulman grandiloquent (2026) | P720 WebDl H264")
+        ("Wings Part Two (1929) 1080p WEB-DL DDP5.1 Atmos H 264-FLUX", "wings part two (1929) | P1080 WebDl H264")
+        ("Wings.Part.Two.1929.2160p.AMZN.WEB-DL.DDP5.1.HDR.H.265-GRP.mkv", "wings part two (1929) | P2160 WebDl H265 Hdr")
+        ("Monaco.Nights.2005.DVDRip.XviD-VsHXViD", "monaco nights (2005) | Sd Dvd Xvid")
+        ("Some.Movie.2019.PROPER.1080p.WEBRip.x265-GRP", "some movie (2019) | P1080 WebRip H265 | proper")
+        ("Some.Movie.2019.1080p.BluRay.REMUX.AVC.DTS-HD.MA.5.1-GRP", "some movie (2019) | P1080 Remux H264")
+    ])
+}
+
+test "titles that look like years or tags" {
+    check_all([
+        ("1917.2019.German.DL.HDR10Plus.2160p.UHD.BluRay.x265.iNTERNAL-ENDSTATiON", "1917 (2019) | P2160 BluRay H265 Hdr | de+")
+        ("2001.A.Space.Odyssey.1968.1080p.BD9.x264-BDiSC", "2001 a space odyssey (1968) | P1080 BluRay H264")
+        ("Blade.Runner.2049.2017.1080p.BluRay.x264-GRP", "blade runner 2049 (2017) | P1080 BluRay H264")
+        ("Wonder.Woman.1984.2020.1080p.WEB.H264-GRP", "wonder woman 1984 (2020) | P1080 WebDl H264")
+        ("Space.1999.50.Years.out.of.Orbit.2025.2160p.UHD.BluRay.x265-BRAVERY", "space 1999 50 years out of orbit (2025) | P2160 BluRay H265")
+        ("Cam.2018.1080p.WEB.x264-GRP", "cam (2018) | P1080 WebDl H264")
+        ("Charlottes.Web.2006.POLISH.1080p.WEB.H264-FLAME", "charlottes web (2006) | P1080 WebDl H264 | pl")
+        ("The.French.Dispatch.2021.1080p.BluRay.x264-GRP", "the french dispatch (2021) | P1080 BluRay H264")
+        ("Ant-Man.2015.1080p.BluRay.x264-GRP", "ant man (2015) | P1080 BluRay H264")
+    ])
+}
+
+test "episodes and seasons" {
+    check_all([
+        ("Grand.Designs.House.of.the.Year.S09E04.1080p.HDTV.H264-DARKFLiX", "grand designs house of the year S9E4 | P1080 Hdtv H264")
+        ("Doctor.Who.2005.S14E00.The.Star.Beast.720p.iNTERNAL.BluRay.x264-PFa", "doctor who (2005) S14E0 | P720 BluRay H264")
+        ("9-1-1.Nashville.S02E03.MULTI.1080p.WEB.H264-HiggsBoson", "9 1 1 nashville S2E3 | P1080 WebDl H264 | +")
+        ("Space.1999.1x22.Mission.Of.The.Darians.iNTERNAL.MP3_DVDRip_XviD-P_X", "space (1999) S1E22 | Sd Dvd Xvid")
+        ("Show.S01E01E02.1080p.WEB.H264-GRP", "show S1E1-2 | P1080 WebDl H264")
+        ("Show.S01E01-E03.1080p.WEB.H264-GRP", "show S1E1-3 | P1080 WebDl H264")
+        ("Show.S01E01-03.1080p.WEB.H264-GRP", "show S1E1-3 | P1080 WebDl H264")
+        ("Show S01 E05 1080p WEB-DL H264-GRP", "show S1E5 | P1080 WebDl H264")
+        ("Show.S01E100.720p.WEB.H264-GRP", "show S1E100 | P720 WebDl H264")
+        ("Man.with.a.Camera.S02.1080p.ATVP.WEB-DL.DDP5.1.H.264-GRP", "man with a camera S2 | P1080 WebDl H264")
+        ("Show.Season.3.Complete.720p.BluRay.x264-GRP", "show S3 | P720 BluRay H264")
+        ("Show.2024.S03E02.1080p.WEB.H264-GRP", "show (2024) S3E2 | P1080 WebDl H264")
+        ("1923.S01E06.1080p.WEB.H264-GRP", "1923 S1E6 | P1080 WebDl H264")
+    ])
+}
+
+test "numbering we don't follow is never a movie" {
+    check_all([
+        ("The.Daily.Show.2026.11.30.Ava.DuVernay.1080p.WEB.h264-EDITH", "the daily show other | P1080 WebDl H264")
+        ("Show.S01-S03.1080p.BluRay.x264-GRP", "show other | P1080 BluRay H264")
+        ("Mein.Lokal.Dein.Lokal.E1377.Der.Profi.kommt.German.WEBRiP.X264-MRW", "mein lokal dein lokal other | Sd WebRip H264 | de")
+        ("Krimvakta.EP03.PROPER.PDTV.XviD.NORWEGiAN-REPRiSE", "krimvakta other | Sd Hdtv Xvid | no | proper")
+        ("Survivor.Amazon.Ep4.TVRip.XviD-SFM", "survivor amazon other | Sd Hdtv Xvid")
+    ])
+}
+
+test "languages" {
+    check_all([
+        ("The.Office.US.S09E25.POLISH.1080p.WEB.H264-FLAME", "the office us S9E25 | P1080 WebDl H264 | pl")
+        ("Die.Are-Morde.S02E03.GERMAN.DL.DV.2160p.WEB.h265-SAUERKRAUT", "die are morde S2E3 | P2160 WebDl H265 DolbyVision | de+")
+        ("1923.S01E06.Dem.Schicksal.einen.Ozean.naeher.German.DL.WEB.h264-RWF", "1923 S1E6 | Sd WebDl H264 | de+")
+        ("Usett.P3TV.S01E04.PDTV.XviD.NORWEGiAN-NordicMission", "usett p3tv S1E4 | Sd Hdtv Xvid | no")
+        // An unknown word between the language and the source must not hide the dub.
+        ("The.Vampire.Diaries.S01E11.FRENCH.LD.DVDRiP.XViD-EPZ", "the vampire diaries S1E11 | Sd Dvd Xvid | fr")
+        ("Show.S01E11.iTALiAN.QUUX.1080p.WEB.H264-GRP", "show S1E11 | P1080 WebDl H264 | it")
+        // Part of an episode title, not a dub.
+        ("Show.S01E02.The.French.Connection.1080p.WEB.H264-GRP", "show S1E2 | P1080 WebDl H264")
+        ("The.Daily.Show.2026.11.11.Ron.Howard.1080p.WEB.h264-EDITH", "the daily show other | P1080 WebDl H264")
+    ])
+}
+
+test "discs, cinema copies and other things not to grab" {
+    check_all([
+        ("Wonder.Woman.1984.2020.COMPLETE.BLURAY-HONOR", "wonder woman 1984 (2020) | Unknown Disc Unknown")
+        ("Mr.Majestyk.1974.German.DL.1080p.BluRay.AVC-FiSSiON", "mr majestyk (1974) | P1080 Disc H264 | de+")
+        ("The.Sopranos.S02D02.COMPLETE.UHD.BLURAY-BROADCAST", "the sopranos S2 | Unknown Disc Unknown")
+        ("Wholetrain.2006.German.COMPLETE.PAL.DVD9-AEROHOLiCS", "wholetrain (2006) | Unknown Disc Unknown | de")
+        ("Movie.2026.1080p.HDTS.x264-GRP", "movie (2026) | P1080 Prerelease H264")
+        ("Movie.2026.HDCAM.x264-GRP", "movie (2026) | Unknown Prerelease H264")
+        ("Movie.2026.HC.1080p.WEB.H264-GRP", "movie (2026) | P1080 WebDl H264 | hardsubs")
+        ("Movie.2019.3D.HSBS.1080p.BluRay.x264-GRP", "movie (2019) | P1080 BluRay H264 | 3d")
+        ("24.Season.1.Extras.DVDRip_WS.XviD-FoV", "24 S1 | Sd Dvd Xvid | extras")
+        ("Movie.2019.NORDiC.SUBPACK.BluRay-TTD", "movie (2019) | Sd BluRay Unknown | extras")
+        // A complete season that names its encoder is an ordinary pack.
+        ("Show.S01.COMPLETE.1080p.BluRay.x264-GRP", "show S1 | P1080 BluRay H264")
+    ])
+}
+
+test "groups" {
+    assert parse("Movie.2019.1080p.BluRay.x264-MULTi").group == .Some("MULTi")
+    assert !parse("Movie.2019.1080p.BluRay.x264-MULTi").multi
+    assert parse("Movie.2019.1080p.BluRay.x264-GRP-Obfuscated").group == .Some("GRP")
+    assert parse("Movie.2019.1080p.WEB-DL").group == .None
+    assert parse("Movie.2019.1080p.WEB-DL").source is .WebDl
+    assert parse("Ant-Man").group == .None
+}
+
+test "title keys ignore spelling" {
+    assert title_key("Amélie") == title_key("Amelie")
+    assert title_key("Schindler's List") == title_key("Schindlers.List")
+    assert title_key("Schindler’s List") == title_key("Schindlers.List")
+    assert title_key("Love & Monsters") == title_key("Love.and.Monsters")
+    assert title_key("S.W.A.T.") == title_key("SWAT")
+    assert title_key("9-1-1") == title_key("9.1.1")
+    assert title_key("Spider-Man: No Way Home") == title_key("Spider.Man.No.Way.Home")
+    assert title_key("Alien") != title_key("Aliens")
+}
+
+/// Whether splitting a title into words again leaves it as it was.
+priv fn is_folded(title: str) -> bool {
+    std.text.join([w.text.clone() for w in split_words(title)], " ") == title
+}
+
+test "hostile names parse to nothing useful instead of trapping" {
+    for name in [
+        "", " ", "-", "---", ".mkv", "S", "SE", "S01E", "S99999999999999999999E01", "1x", "x", "S01E01E", "E",
+        "S01E99999999999999999999", "Season", "Season 99999999999999999999", "-1080p-", "1080p", "2019",
+        "\u{0}\u{1}\u{7f}", "日本語.1080p", "é-é-é", "S01é02", "١٢٣٤", "a\u{301}\u{301}", "🎬.2019.🎬-🎬", "İ.S01E01.İ",
+    ] {
+        assert is_folded(parse(name).title)
+    }
+}
+
+test "random names never trap" (seed: u64, mut t: std.Tape) {
+    let pieces = ["S01", "E02", "E", "S", "1x02", "-", ".", " ", "2019", "1080p", "WEB", "DL", "é", "日", "'", "&", "GERMAN", "x264", "99999999999999999999", "🎬", "[", "Season", "11", "30"]
+    let name = ""
+    for _ in 0..t.pick(24) { name.push(pieces[t.pick(pieces.len())]) }
+    assert is_folded(parse(name).title)
+}
