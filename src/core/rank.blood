@@ -163,7 +163,8 @@ priv fn episode_count(r: jugularr.release.Release) -> u64 {
 }
 
 /// Best first: resolution, then no dub beside the original audio, since players may start with the
-/// dub, then an episode by itself before one joined to others, then source, a corrected re-release, what others grabbed most, and last the larger file.
+/// dub, then an episode by itself before one joined to others, then source, a corrected re-release,
+/// what others grabbed most, and last the larger file.
 priv fn compare(a: Judged, b: Judged, profile: Profile) -> Ordering {
     let by_resolution = resolution_place(a, profile).cmp(resolution_place(b, profile))
     let by_dub = dub_place(a.release).cmp(dub_place(b.release))

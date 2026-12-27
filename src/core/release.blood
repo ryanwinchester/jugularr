@@ -195,7 +195,8 @@ priv fn read_tags(words: Vec<Word>, from: u64, move r: Release) -> Release {
             "rip" if before == "dvd" => { dvd = true }
             "ray" if before == "blu" => { bluray = true }
 
-            "multi" | "dual" | "dubdual" | "ml" => { r.multi = true }
+            // NORDiC carries the original audio, with Nordic dubs or subtitles.
+            "multi" | "dual" | "dubdual" | "ml" | "nordic" => { r.multi = true }
             "dl" if before != "web" => { r.multi = true }
             "hc" | "korsub" | "hardsub" | "hardsubs" | "hardcoded" | "subbed" | "swesub" => { r.hardsubs = true }
             "vostfr" | "subfrench" => { r.hardsubs = true }
@@ -267,7 +268,7 @@ priv fn tags_before(words: Vec<Word>, floor: u64, strong: u64) -> u64 {
 
 priv fn is_tag(w: str) -> bool {
     match w {
-        "web" | "dl" | "ml" | "ld" | "md" | "ac3" | "dts" | "aac" | "multi" | "dual" | "complete" | "internal" | "proper" | "repack" | "rerip" | "real"
+        "web" | "dl" | "ml" | "ld" | "md" | "ac3" | "dts" | "aac" | "multi" | "dual" | "nordic" | "complete" | "internal" | "proper" | "repack" | "rerip" | "real"
         | "readnfo" | "remastered" | "extended" | "uncut" | "unrated" | "limited" | "ws" | "fs" | "pal"
         | "ntsc" | "uhd" | "4k" | "hdr" | "hdr10" | "hlg" | "dv" | "dovi" | "subbed" | "dubbed" | "hc"
         | "extras" | "bonus" | "sample" | "3d" | "cam" | "ts" | "tc" | "scr" | "dvd" | "bd" | "custom"

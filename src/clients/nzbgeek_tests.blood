@@ -15,7 +15,7 @@ priv const FEED: str = """
 
 test "a feed becomes candidates" {
     provide { http.Client.Stub(.empty()) } {
-        http.ClientStubCtrl.on(.Get, .Target { target: "/api?t=movie&imdbid=0018578&limit=100&apikey=geek-secret" }, 200, FEED.trim())
+        http.ClientStubCtrl.on(.Get, .Target { target: "/api?t=movie&imdbid=0018578&limit=500&extended=1&apikey=geek-secret" }, 200, FEED.trim())
         assert jugularr.nzbgeek.movie(jugularr.fixtures.settings(), "tt0018578")? == [
             jugularr.rank.Candidate { guid: "0123abcdef", name: "Wings.1927.1080p.BluRay.x264-GRP", size_bytes: 8_000_000_000, grabs: 42, passworded: false }
             jugularr.rank.Candidate { guid: "ffff-0001", name: "Love & Monsters 2020 1080p WEB-DL", size_bytes: 0, grabs: 0, passworded: true }
@@ -44,7 +44,23 @@ test "refusals come as HTTP 200" {
 
 test "an empty feed is no error" {
     provide { http.Client.Stub(.empty()) } {
-        http.ClientStubCtrl.on(.Get, .Target { target: "/api?t=tvsearch&tvdbid=77424&season=2&limit=100&apikey=geek-secret" }, 200, "<rss><channel><title>x</title></channel></rss>")
+        http.ClientStubCtrl.on(.Get, .Target { target: "/api?t=tvsearch&tvdbid=77424&season=2&limit=500&extended=1&apikey=geek-secret" }, 200, "<rss><channel><title>x</title></channel></rss>")
         assert jugularr.nzbgeek.season(jugularr.fixtures.settings(), 77424, 2)?.is_empty()
+    }
+}
+
+priv fn page(offset: u64, name: str, password: str) -> str {
+    "<rss><channel><newznab:response offset=\"$offset\" total=\"3\"/><item><title>$name</title><guid>$offset</guid><newznab:attr name=\"password\" value=\"$password\"/></item></channel></rss>"
+}
+
+test "further pages are fetched until all are in" {
+    provide { http.Client.Stub(.empty()) } {
+        let url = "/api?t=tvsearch&tvdbid=77424&season=2&limit=500&extended=1"
+        http.ClientStubCtrl.on(.Get, .Target { target: "$url&apikey=geek-secret" }, 200, page(0, "First", "0"))
+        http.ClientStubCtrl.on(.Get, .Target { target: "$url&offset=1&apikey=geek-secret" }, 200, page(1, "Second", "-1"))
+        http.ClientStubCtrl.on(.Get, .Target { target: "$url&offset=2&apikey=geek-secret" }, 200, page(2, "Third", "2"))
+        let found = jugularr.nzbgeek.season(jugularr.fixtures.settings(), 77424, 2)?
+        assert [c.name.clone() for c in found] == ["First", "Second", "Third"]
+        assert [c.passworded for c in found] == [false, false, true]
     }
 }

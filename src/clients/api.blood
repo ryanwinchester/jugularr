@@ -8,8 +8,7 @@ namespace jugularr.api
 pub enum Error {
     /// No answer: down, timed out, or the wrong address.
     Unreachable { service: str, detail: str },
-    /// It answered, and refused our key.
-    /// `detail` is the reason given, if any.
+    /// It answered, and refused our key. `detail` is the reason given, if any.
     Unauthorized { service: str, detail: str },
     /// It asks us to slow down, or a daily limit is used up.
     Limited { service: str },

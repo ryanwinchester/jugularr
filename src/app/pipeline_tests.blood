@@ -70,7 +70,7 @@ test "a movie goes from wanted to the library" {
         defer bsqlite.Database.close(move db)
         let s = jugularr.fixtures.settings()
         provide { http.Client.Stub(.empty()) } {
-            http.ClientStubCtrl.on(.Get, .Target { target: "/api?t=movie&imdbid=0018578&limit=100&apikey=geek-secret" }, 200, feed(["Wings.1927.720p.BluRay.x264-GRP", NAME]))
+            http.ClientStubCtrl.on(.Get, .Target { target: "/api?t=movie&imdbid=0018578&limit=500&extended=1&apikey=geek-secret" }, 200, feed(["Wings.1927.720p.BluRay.x264-GRP", NAME]))
             http.ClientStubCtrl.on(.Get, .Any, 200, r#"{"status": true, "nzo_ids": ["job-1"]}"#)
             assert search(mut db, s, jugularr.rank.Profile.default(), 1000)? == 1000
         }
@@ -156,7 +156,7 @@ test "a failed release is not picked again" {
         }
         assert outcome(mut db)?.0 is .Wanted
         provide { http.Client.Stub(.empty()) } {
-            http.ClientStubCtrl.on(.Get, .Target { target: "/api?t=movie&imdbid=0018578&limit=100&apikey=geek-secret" }, 200, feed([NAME]))
+            http.ClientStubCtrl.on(.Get, .Target { target: "/api?t=movie&imdbid=0018578&limit=500&extended=1&apikey=geek-secret" }, 200, feed([NAME]))
             let _ = search(mut db, s, jugularr.rank.Profile.default(), 1020)?
         }
         assert jugularr.store.open_downloads(mut db)?.is_empty()

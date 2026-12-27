@@ -9,7 +9,7 @@ How the app is built and works is in [ARCHITECTURE.md](../ARCHITECTURE.md).
 | Step | Done when | State |
 |---|---|---|
 | 1. Release parser and ranking | It passes a large table of real release names | Done |
-| 2. Config, database and API clients | Each client passes stubbed tests and one live call | Written; NZBGeek accepts the key but says "Trial Account Only", and TMDB still needs a token |
+| 2. Config, database and API clients | Each client passes stubbed tests and one live call | Written; NZBGeek works for real, TMDB still needs a token |
 | 3. One movie from the command line | It appears in Jellyfin, even if the app is killed midway | Done with stand-ins for TMDB, NZBGeek and Usenet; not yet with the real ones |
 | 4. TV | Single episodes, season packs and newly aired episodes work | Done with the same stand-ins; not yet with the real ones |
 | 5. Web UI | You can search, request, see status, retry and pick a release by hand | |
@@ -36,6 +36,8 @@ Not in the first version: anime numbering, daily shows, torrents, more than one 
 
 ## Known gaps
 
+- Some shows are numbered differently on TMDB and in release names, for example when a double episode counts as one or two. Nothing corrects for that yet, so the wrong episode could be filed.
+- An episode whose name gives its own year instead of the show's, such as `Breaking.Bad.2010.S03E13`, is refused. There were always others.
 - Shows without a TVDB id on TMDB are searched for by name, which has not been tried.
 - Files in a pack named by episode only, such as `E03.mkv` or `203.mkv`, are not recognised. Those episodes are then looked for one by one.
 - SABnzbd is asked for its last 500 jobs. If more than that finish while jugularr is off, the rest look lost and are downloaded again.
@@ -55,6 +57,14 @@ SABnzbd 5.2.0 and Jellyfin 12.4.0 were run for real, on their own, with throwawa
 The real SABnzbd and Jellyfin ran with a fake TMDB, NZBGeek and Usenet server. NZBGeek's best-ranked release had all its articles missing, so the app had to give up on it and take the next.
 
 The app was killed with `kill -9` at random moments, 40 to 200 times per movie, until the movie was in. 27 such runs, 26 of them with the library on a separate disk, each ended with one download per release and one intact film. That showed one fault, now fixed: a kill in the middle of a copy left the hidden partial file behind.
+
+## What the real NZBGeek taught us
+
+Four movies and four shows were searched for, and one NZB was fetched to check its address. Nothing was downloaded from Usenet.
+
+- Grabs and password flags are only sent when asked for with `extended=1`. A password of `-1` means not known.
+- A season can have over a thousand results, with the few packs scattered among the episodes, so all pages are read. It claims to send at most 100 at a time, but sends the 500 we ask for.
+- Its limit codes (429, 500 and 501) are still unconfirmed.
 
 ## How step 4 was tested
 
