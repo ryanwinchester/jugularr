@@ -14,8 +14,8 @@ core  <  clients  <  library  <  app
 |---|---|
 | `src/core/` | What needs no other program: `Title`, the release-name parser, the ranking, and settings |
 | `src/clients/` | One file per service, and `api.blood`, which turns every failure into an error without keys |
-| `src/library/` | `store.blood`, the database, and `files.blood`, the library on disk |
-| `src/app/` | `pipeline.blood`, which moves items along, `refresh.blood`, which keeps up with TMDB, the commands, and the web page: `web.blood` (addresses), `pages.blood` (HTML) and `assets.blood` (style, script and icon) |
+| `src/library/` | `store.blood`, the database, `files.blood`, the library on disk, and `numbering.blood`, which finds Sonarr's episodes among TMDB's |
+| `src/app/` | `pipeline.blood`, which moves items along, `refresh.blood`, which keeps up with TMDB, `migrate.blood`, which takes over from Radarr and Sonarr, the other commands, and the web page: `web.blood` (addresses), `pages.blood` (HTML) and `assets.blood` (style, script and icon) |
 
 `blood check` lets a layer use a later one, so `scripts/check` looks at the order itself. Tests sit beside what they test as `*_tests.blood`; they are a batch of their own, may use any layer, and share `src/fixtures.blood`.
 
@@ -60,6 +60,14 @@ Refused releases keep their reason, so they can still be picked by hand.
 - There are no accounts, so forms sent from other sites are refused by their `Origin`. Names from outside are escaped by `pkg/html`, and the page may only load its own script.
 - If the worker or the page ends, so does the other, and the process with them.
 
+### Taking over from Radarr and Sonarr
+
+- **The danger is downloading what is already there.** Sonarr numbers episodes by TVDB and we by TMDB, so the same number can mean another episode. Where a season's numbers and dates disagree, `numbering.blood` goes by air date, allowing for a day's difference and for double episodes counted as one or two.
+- What stays unclear is *skipped* and printed, never looked for. So is what Sonarr had but wasn't looking for, and anything whose file is missing.
+- A skipped item waits until someone asks for its season or picks a release for it.
+- It needs the lock that `run` holds, and each title is saved in one transaction with all its marks. Otherwise the worker could start on a season before we knew which of it was there.
+- It refuses to save while Radarr or Sonarr is downloading, or if none of their files are where our settings say.
+
 ### Library layout
 
 ```
@@ -67,6 +75,8 @@ Movies/Wings (1927) [tmdbid-28966]/Wings (1927) [tmdbid-28966].mkv
 Shows/Man with a Camera (1958) [tmdbid-5908]/Season 02/Man with a Camera (1958) S02E03.mkv
 Shows/Man with a Camera (1958) [tmdbid-5908]/Season 02/Man with a Camera (1958) S02E09-E10.mkv
 ```
+
+A show that already has files keeps its folder, and a season its own, whatever they are called. Jellyfin would show a second folder as a second show.
 
 ## Rules the code keeps
 
@@ -83,6 +93,7 @@ Shows/Man with a Camera (1958) [tmdbid-5908]/Season 02/Man with a Camera (1958) 
 | TMDB | Search, titles and aliases, years, release and air dates, IMDb and TVDB ids | `Authorization` header |
 | NZBGeek | Finding releases | URL |
 | SABnzbd | Downloading; `storage` in its history is the finished path | URL |
+| Radarr, Sonarr | Reading what they hold, for `migrate` only | `X-Api-Key` header |
 | Jellyfin | `POST /Library/Media/Updated` after an import, or `/Library/Refresh` if that library is still empty | `Authorization` header |
 
 Two SABnzbd settings matter. It needs a `jugularr` category, because it files jobs under the default one without a word when a category is missing. And it answers 403 to host names it doesn't know, so `http://sabnzbd:8080` has to be added to `host_whitelist` under Config > Special.

@@ -1,0 +1,178 @@
+/// The `migrate` command: takes over what Radarr and Sonarr hold.
+namespace jugularr.migrate
+
+// It reads from them and writes to our database only. Each title is saved whole or not at all, and
+// one that was saved before comes out the same, so it can be stopped and run again.
+
+/// Prints what each title becomes, and with `save` makes it so. Nothing else may be using the
+/// database then, or it would start downloading halfway.
+pub fn run(mut db: bsqlite.Database, s: jugularr.settings.Settings, save: bool, wall: std.time.Timestamp) needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { jugularr.commands.Stopped } {
+    let radarr = jugularr.arr.radarr(s)
+    let sonarr = jugularr.arr.sonarr(s)
+    let busy = false
+    let servers: Vec<jugularr.arr.Server> = []
+    if radarr is .Some(from) { servers.push(from.clone()) }
+    if sonarr is .Some(from) { servers.push(from.clone()) }
+    if servers.is_empty() {
+        fail jugularr.commands.Stopped { why: "set RADARR_URL and RADARR_KEY, SONARR_URL and SONARR_KEY, or all four" }
+    }
+    for from in servers {
+        for name in unwrap(try { jugularr.arr.downloading(from)? })? {
+            busy = true
+            say("${from.service} is still downloading $name")?
+        }
+    }
+    if busy && save {
+        fail jugularr.commands.Stopped { why: "wait for those, or remove them there; they would be downloaded twice" }
+    }
+    let tally = Tally { movies: 0, shows: 0, wanted: 0 }
+    if radarr is .Some(from) { movies(mut db, s, from, save, wall, mut tally)? }
+    if sonarr is .Some(from) { shows(mut db, s, from, save, wall, mut tally)? }
+    let sum = "${tally.movies} movies and ${tally.shows} shows; ${tally.wanted} movies and episodes will be looked for"
+    say(if save { "\nsaved $sum\nturn off Radarr and Sonarr before `jugularr run`, or both will download" } else {
+        "\n$sum\nnothing is saved yet; to do so, run `jugularr migrate --yes`"
+    })?
+}
+
+@derive(Copy) priv struct Tally { movies: u64, shows: u64, wanted: u64 }
+
+priv fn movies(mut db: bsqlite.Database, s: jugularr.settings.Settings, from: jugularr.arr.Server, save: bool, wall: std.time.Timestamp, mut tally: Tally) needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { jugularr.commands.Stopped } {
+    let all = unwrap(try { jugularr.arr.movies(from)? })?
+    let files: Vec<str> = []
+    for m in all { if m.file is .Some(file) { files.push(file.clone()) } }
+    expect_files(from, "MOVIES_DIR", s.movies_dir, files)?
+    for m in all {
+        let name = "${m.title} (${m.year})"
+        let marks: Vec<jugularr.refresh.Mark> = []
+        if m.file is .Some(file) {
+            let path = std.path.join(s.movies_dir, file)
+            if !is_there(path) {
+                say("$name: left out, there is no $path")?
+                continue
+            }
+            marks.push(jugularr.refresh.Mark { season: 0, episode: 0, path: .Some(path) })
+        } else if !m.monitored { continue }
+        let details = try { jugularr.refresh.fetch_movie(s, m.tmdb_id)? } catch { e => { left_out(name, e)?; continue } }
+        let none = jugularr.store.Seasons { all: false, numbers: [] }
+        tally.movies += 1
+        tally.wanted += report(details, marks, wall)?
+        if save { let _ = unwrap(try { jugularr.refresh.take_over(mut db, details, none, marks, wall)? })? }
+    }
+}
+
+priv fn shows(mut db: bsqlite.Database, s: jugularr.settings.Settings, from: jugularr.arr.Server, save: bool, wall: std.time.Timestamp, mut tally: Tally) needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { jugularr.commands.Stopped } {
+    let today = std.time.utc(wall).date
+    let all = [(show.clone(), unwrap(try { jugularr.arr.episodes(from, show)? })?) for show in unwrap(try { jugularr.arr.shows(from)? })?]
+    let files: Vec<str> = []
+    for (_, episodes) in all { for e in episodes { if e.file is .Some(file) { files.push(file.clone()) } } }
+    expect_files(from, "SHOWS_DIR", s.shows_dir, files)?
+    for (show, listed) in all {
+        let theirs: Vec<jugularr.arr.Episode> = listed.clone()
+        let gone: u64 = 0
+        for e in mut theirs {
+            // Neither kind is numbered the way we search.
+            if !show.monitored || !show.standard { e.monitored = false }
+            let .Some(file) = e.file.clone() else { continue }
+            if is_there(std.path.join(s.shows_dir, file)) { continue }
+            gone += 1
+            e.file = .None
+            e.monitored = false
+        }
+        let whole = jugularr.store.Seasons { all: true, numbers: [0] }
+        let details = try { fetch(s, show, whole)? } catch { e => { left_out(show.title, e)?; continue } }
+        let episodes: Vec<jugularr.tmdb.Episode> = []
+        for season in details.seasons { for e in season.episodes { episodes.push(e.clone()) } }
+        let outcome = jugularr.numbering.settle(theirs, episodes, today)
+        let wanted = jugularr.store.Seasons { all: show.monitored && show.standard && show.follows, numbers: [] }
+        let marks: Vec<jugularr.refresh.Mark> = []
+        let kept: Set<u64> = Set.new()
+        for e in outcome.settled {
+            match e.fate {
+                .Have { file } => {
+                    kept.insert(e.season)
+                    marks.push(jugularr.refresh.Mark { season: e.season, episode: e.number, path: .Some(std.path.join(s.shows_dir, file)) })
+                }
+                .Want => {}
+                .Skip => marks.push(jugularr.refresh.Mark { season: e.season, episode: e.number, path: .None })
+            }
+            if e.monitored && !wanted.numbers.contains(e.season) { wanted.numbers.push(e.season) }
+        }
+        let homeless: u64 = 0
+        for e in outcome.strays {
+            // Kept under Sonarr's number if that is free, in case TMDB lists it later.
+            if !add_stray(mut details, e) { homeless += 1; continue }
+            kept.insert(e.season)
+            marks.push(jugularr.refresh.Mark { season: e.season, episode: e.number, path: .Some(std.path.join(s.shows_dir, e.file ?? "")) })
+        }
+        details.seasons.retain({ l => wanted.all && l.season > 0 || wanted.numbers.contains(l.season) || kept.contains(l.season) })
+        if details.seasons.is_empty() { continue }
+        tally.shows += 1
+        tally.wanted += report(details, marks, wall)?
+        if !show.standard && show.monitored { say("  an anime or daily show, which jugularr can't search for: only what is there is taken over")? }
+        if gone > 0 { say("  skipped $gone whose files aren't in ${s.shows_dir}")? }
+        if !outcome.unclear.is_empty() {
+            say("  skipped, because Sonarr doesn't list them: ${std.text.join([jugularr.pipeline.code(season, number) for (season, number) in outcome.unclear], ", ")}")?
+        }
+        if homeless > 0 { say("  $homeless files are episodes that TMDB numbers differently or doesn't list")? }
+        if save { let _ = unwrap(try { jugularr.refresh.take_over(mut db, details, wanted, marks, wall)? })? }
+    }
+}
+
+priv fn fetch(s: jugularr.settings.Settings, show: jugularr.arr.Show, wanted: jugularr.store.Seasons) -> jugularr.refresh.Details needs { http.Client } fails { jugularr.api.Error } {
+    let id = show.tmdb_id ?? jugularr.tmdb.show_by_tvdb(s, show.tvdb_id)?
+    jugularr.refresh.fetch_show(s, id, wanted)?
+}
+
+/// Adds an episode TMDB doesn't list. Returns false if its number is taken.
+priv fn add_stray(mut details: jugularr.refresh.Details, e: jugularr.arr.Episode) -> bool {
+    let added = jugularr.tmdb.Episode { season: e.season, number: e.number, name: e.name.clone(), airs_on: e.airs_on, minutes: 0 }
+    for i in 0..details.seasons.len() {
+        if details.seasons[i].season != e.season { continue }
+        if details.seasons[i].episodes.find({ other => other.number == e.number }).is_some() { return false }
+        details.seasons[i].episodes.push(added)
+        return true
+    }
+    details.seasons.push(jugularr.refresh.Listing { season: e.season, episodes: [added] })
+    true
+}
+
+/// Stops if none of the files are where we look, since then everything would seem to be missing.
+priv fn expect_files(from: jugularr.arr.Server, key: str, folder: str, files: Vec<str>) needs { std.sys.Fs } fails { jugularr.commands.Stopped } {
+    if files.is_empty() { return }
+    for file in files { if is_there(std.path.join(folder, file)) { return } }
+    fail jugularr.commands.Stopped {
+        why: "none of ${from.service}'s ${files.len()} files are in $folder; $key has to be the folder that ${from.service} calls its root folder. Looked for ${std.path.join(folder, files[0])}",
+    }
+}
+
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+/// Goes on without a title TMDB doesn't have. Any other error would likely hit the rest as well.
+priv fn left_out(name: str, e: jugularr.api.Error) needs { std.sys.Stdio } fails { jugularr.commands.Stopped } {
+    if !(e is .Missing { .. }) { fail jugularr.commands.Stopped { why: "$name: $e" } }
+    say("$name: left out, $e")?
+}
+
+/// Prints how a title comes out, and returns how much of it will be looked for at once.
+priv fn report(d: jugularr.refresh.Details, marks: Vec<jugularr.refresh.Mark>, wall: std.time.Timestamp) -> u64 needs { std.sys.Stdio } fails { jugularr.commands.Stopped } {
+    let today = std.time.utc(wall).date
+    let marked: Map<(u64, u64), bool> = Map.new()
+    for m in marks { marked.insert((m.season, m.episode), m.path.is_some()) }
+    let (have, wanted, waiting, skipped): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    for season in d.seasons {
+        for e in season.episodes {
+            match marked.lookup((e.season, e.number)) {
+                .Some(true) => { have += 1 }
+                .Some(false) => { skipped += 1 }
+                .None => if e.airs_on is .Some(date) && date <= today { wanted += 1 } else { waiting += 1 }
+            }
+        }
+    }
+    let states: [(jugularr.store.Item.State, u64); 4] = [(.Have, have), (.Wanted, wanted), (.Waiting, waiting), (.Skipped, skipped)]
+    let p = jugularr.store.Progress { id: 0, title: d.title.clone(), items: [(state, n) for (state, n) in states if n > 0], last_failure: .None, percent: .None }
+    say("${jugularr.library.label(d.title)}: ${jugularr.pages.summary(p)}")?
+    wanted
+}
+
+priv fn unwrap<T, E: std.Show>(move result: std.Result<T, E>) -> T fails { jugularr.commands.Stopped } { jugularr.commands.unwrap(move result)? }
+priv fn say(line: str) needs { std.sys.Stdio } fails { jugularr.commands.Stopped } { jugularr.commands.print(line)? }

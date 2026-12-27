@@ -55,6 +55,26 @@ pub fn add(mut db: bsqlite.Database, d: Details, wanted: jugularr.store.Seasons,
     id
 }
 
+/// What is known of an item from before us: the path of its file, or without one that it is skipped.
+pub struct Mark { pub season: u64, pub episode: u64, pub path: Option<str> }
+
+/// Saves a title from another program, all or nothing, so that no item is wanted before its mark is
+/// in place.
+pub fn take_over(mut db: bsqlite.Database, d: Details, wanted: jugularr.store.Seasons, marks: Vec<Mark>, wall: std.time.Timestamp) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    db.transaction_immediate({ mut tx =>
+        let id = write(mut tx, d, wall.ns / 1_000_000_000)?
+        jugularr.store.write_seasons(mut tx, id, wanted)?
+        for m in marks {
+            match m.path {
+                .Some(path) => jugularr.store.take_over(mut tx, id, m.season, m.episode, path)?
+                .None => jugularr.store.skip(mut tx, id, m.season, m.episode)?
+            }
+        }
+        let _ = jugularr.store.release(mut tx, std.time.utc(wall).date)?
+        id
+    })?
+}
+
 /// The first season asked for that the show doesn't have.
 pub fn Details.missing(d: Details, wanted: jugularr.store.Seasons) -> Option<u64> {
     for n in wanted.numbers { if !d.known.contains(n) { return .Some(n) } }

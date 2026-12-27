@@ -46,6 +46,15 @@ The same from the command line:
 
 There are no user accounts: anyone who can reach the port can use it. Keep it on a private network.
 
+### Coming from Radarr and Sonarr
+
+`migrate` takes over what they hold: the files you have, what is still missing, and what you left out on purpose. It only reads from them and never touches a file.
+
+1. Set `MOVIES_DIR` and `SHOWS_DIR` to the folders they use as root folders, and fill in `RADARR_URL`, `RADARR_KEY`, `SONARR_URL` and `SONARR_KEY`.
+2. `./jugularr migrate` shows what each title would become. Nothing is saved.
+3. `./jugularr migrate --yes` saves it. It can be stopped and run again.
+4. Turn off Radarr and Sonarr, then start `./jugularr run`. With both on, everything missing is downloaded twice.
+
 ## Work on it
 
 `./scripts/check` runs every check. [ARCHITECTURE.md](ARCHITECTURE.md) explains the code, and [AGENTS.md](AGENTS.md) has the rules.

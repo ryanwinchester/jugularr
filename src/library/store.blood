@@ -22,6 +22,8 @@ pub struct Item {
 pub enum Item.State {
     /// Its date hasn't come, or isn't known.
     Waiting,
+    /// Left out on purpose, until someone asks for it.
+    Skipped,
     Wanted,
     /// In a download that is still open.
     Grabbed,
@@ -61,7 +63,7 @@ pub struct Part {
 pub struct Taken {}
 
 // Each entry takes the schema one version further. Only ever add to the end.
-priv const MIGRATIONS: [str; 3] = ["""
+priv const MIGRATIONS: [str; 4] = ["""
     CREATE TABLE title (
         id INTEGER PRIMARY KEY,
         kind TEXT NOT NULL CHECK (kind IN ('movie', 'show')),
@@ -126,6 +128,9 @@ priv const MIGRATIONS: [str; 3] = ["""
         detail TEXT NOT NULL,
         since INTEGER NOT NULL
     ) STRICT;
+""", """
+    -- Only means something while an item waits.
+    ALTER TABLE item ADD COLUMN skipped INTEGER NOT NULL DEFAULT 0;
 """]
 
 /// Opens the database, creating or upgrading it as needed.
@@ -229,7 +234,7 @@ pub fn release(mut db: bsqlite.Database, today: std.time.Date) -> i64 needs { st
         [text_of(std.time.format_date(today))],
     )?
     db.exec_params(
-        "UPDATE item SET state = 'wanted' WHERE state = 'waiting' AND available_on <= ?",
+        "UPDATE item SET state = 'wanted' WHERE state = 'waiting' AND skipped = 0 AND available_on <= ?",
         [text_of(std.time.format_date(today))],
     )?
 }
@@ -237,7 +242,7 @@ pub fn release(mut db: bsqlite.Database, today: std.time.Date) -> i64 needs { st
 /// Items to search for now, longest overdue first. Times are seconds since 1970.
 pub fn due(mut db: bsqlite.Database, now: i64) -> Vec<Item> needs { std.sys.Fs } fails { bsqlite.Error } {
     items(db.query_params("""
-        SELECT id, title_id, season, episode, name, minutes, available_on, state, searches FROM item
+        SELECT id, title_id, season, episode, name, minutes, available_on, state, searches, skipped FROM item
         WHERE state = 'wanted' AND search_after <= ? ORDER BY search_after, id
     """, [bsqlite.OwnedVal.Int(now)])?)?
 }
@@ -245,7 +250,7 @@ pub fn due(mut db: bsqlite.Database, now: i64) -> Vec<Item> needs { std.sys.Fs }
 /// Every episode we know of in a season, in order.
 pub fn season(mut db: bsqlite.Database, title_id: i64, number: u64) -> Vec<Item> needs { std.sys.Fs } fails { bsqlite.Error } {
     items(db.query_params("""
-        SELECT id, title_id, season, episode, name, minutes, available_on, state, searches FROM item
+        SELECT id, title_id, season, episode, name, minutes, available_on, state, searches, skipped FROM item
         WHERE title_id = ? AND season = ? ORDER BY episode
     """, [bsqlite.OwnedVal.Int(title_id), jugularr.store.number(number)])?)?
 }
@@ -253,7 +258,7 @@ pub fn season(mut db: bsqlite.Database, title_id: i64, number: u64) -> Vec<Item>
 /// Everything we know of in a title, in order.
 pub fn title_items(mut db: bsqlite.Database, title_id: i64) -> Vec<Item> needs { std.sys.Fs } fails { bsqlite.Error } {
     items(db.query_params("""
-        SELECT id, title_id, season, episode, name, minutes, available_on, state, searches FROM item
+        SELECT id, title_id, season, episode, name, minutes, available_on, state, searches, skipped FROM item
         WHERE title_id = ? ORDER BY season, episode
     """, [bsqlite.OwnedVal.Int(title_id)])?)?
 }
@@ -265,7 +270,7 @@ priv fn items(rows: bsqlite.RowSet) -> Vec<Item> fails { bsqlite.Error } {
             .Some(std.time.parse_date(d) ?? fail bsqlite.Error.Corrupt)
         } else { .None }
         let state: Item.State = match text(rows, i, 7)? {
-            "waiting" => .Waiting
+            "waiting" => if int(rows, i, 9)? == 1 { .Skipped } else { .Waiting }
             "wanted" => .Wanted
             "grabbed" => .Grabbed
             "have" => .Have
@@ -316,16 +321,48 @@ pub struct Seasons {
     pub numbers: Vec<u64>,
 }
 
-/// Asks for seasons of a show, on top of those asked for before.
+/// Asks for seasons of a show, on top of those asked for before, and for what was skipped in them.
 pub fn request_seasons(mut db: bsqlite.Database, title_id: i64, wanted: Seasons) needs { std.sys.Fs } fails { bsqlite.Error } {
-    db.transaction_immediate({ mut tx =>
-        if wanted.all {
-            let _ = tx.exec_params("UPDATE title SET all_seasons = 1 WHERE id = ?", [bsqlite.OwnedVal.Int(title_id)])?
-        }
-        for n in wanted.numbers {
-            let _ = tx.exec_params("INSERT OR IGNORE INTO season (title_id, number) VALUES (?, ?)", [bsqlite.OwnedVal.Int(title_id), number(n)])?
-        }
-    })?
+    db.transaction_immediate({ mut tx => write_seasons(mut tx, title_id, wanted)? })?
+}
+
+/// `request_seasons` within a transaction.
+pub fn write_seasons(mut tx: bsqlite.Database, title_id: i64, wanted: Seasons) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if wanted.all {
+        let _ = tx.exec_params("UPDATE title SET all_seasons = 1 WHERE id = ?", [bsqlite.OwnedVal.Int(title_id)])?
+        let _ = tx.exec_params("UPDATE item SET skipped = 0 WHERE title_id = ? AND season > 0", [bsqlite.OwnedVal.Int(title_id)])?
+    }
+    for n in wanted.numbers {
+        let _ = tx.exec_params("INSERT OR IGNORE INTO season (title_id, number) VALUES (?, ?)", [bsqlite.OwnedVal.Int(title_id), number(n)])?
+        let _ = tx.exec_params("UPDATE item SET skipped = 0 WHERE title_id = ? AND season = ?", [bsqlite.OwnedVal.Int(title_id), number(n)])?
+    }
+}
+
+/// Records a file that was in the library before us. Leaves alone what we have or are downloading.
+pub fn take_over(mut db: bsqlite.Database, title_id: i64, season: u64, episode: u64, path: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec_params(
+        "UPDATE item SET state = 'have', path = ? WHERE title_id = ? AND season = ? AND episode = ? AND state IN ('waiting', 'wanted')",
+        [text_of(path), bsqlite.OwnedVal.Int(title_id), number(season), number(episode)],
+    )?
+}
+
+/// Leaves an item out until someone asks for it, unless it is being looked for already.
+pub fn skip(mut db: bsqlite.Database, title_id: i64, season: u64, episode: u64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = db.exec_params(
+        "UPDATE item SET skipped = 1 WHERE title_id = ? AND season = ? AND episode = ? AND state = 'waiting'",
+        [bsqlite.OwnedVal.Int(title_id), number(season), number(episode)],
+    )?
+}
+
+/// The files of a title that are in the library, each with its season, latest first.
+pub fn files(mut db: bsqlite.Database, title_id: i64) -> Vec<(u64, str)> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = db.query_params(
+        "SELECT season, path FROM item WHERE title_id = ? AND state = 'have' AND path IS NOT NULL ORDER BY season DESC, episode DESC",
+        [bsqlite.OwnedVal.Int(title_id)],
+    )?
+    let files: Vec<(u64, str)> = []
+    for i in 0..rows.len() { files.push((count(rows, i, 0)?, text(rows, i, 1)?)) }
+    files
 }
 
 pub fn requested_seasons(mut db: bsqlite.Database, title_id: i64) -> Seasons needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -349,7 +386,7 @@ pub fn forget_others(mut db: bsqlite.Database, title_id: i64, season: u64, liste
 pub fn stale(mut db: bsqlite.Database, now: i64, limit: u64) -> Vec<i64> needs { std.sys.Fs } fails { bsqlite.Error } {
     let rows = db.query_params("""
         SELECT id FROM title WHERE refresh_after <= ?
-        AND (kind = 'show' OR id IN (SELECT title_id FROM item WHERE state = 'waiting'))
+        AND (kind = 'show' OR id IN (SELECT title_id FROM item WHERE state = 'waiting' AND skipped = 0))
         ORDER BY refresh_after, id LIMIT ?
     """, [bsqlite.OwnedVal.Int(now), number(limit)])?
     let ids: Vec<i64> = []
@@ -524,11 +561,12 @@ pub fn progress(mut db: bsqlite.Database, id: i64) -> Option<Progress> needs { s
     """, [bsqlite.OwnedVal.Int(id)])?
     let open = db.query_params("SELECT CAST(avg(percent) AS INTEGER) FROM download WHERE title_id = ? AND state = 'open'", [bsqlite.OwnedVal.Int(id)])?
     let counts = db.query_params("""
-        SELECT sum(state = 'have'), sum(state = 'grabbed'), sum(state = 'wanted'), sum(state = 'waiting') FROM item WHERE title_id = ?
+        SELECT sum(state = 'have'), sum(state = 'grabbed'), sum(state = 'wanted'), sum(state = 'waiting' AND skipped = 0), sum(state = 'waiting' AND skipped = 1)
+        FROM item WHERE title_id = ?
     """, [bsqlite.OwnedVal.Int(id)])?
     let items: Vec<(Item.State, u64)> = []
-    let states: [Item.State; 4] = [.Have, .Grabbed, .Wanted, .Waiting]
-    for column in 0..4 {
+    let states: [Item.State; 5] = [.Have, .Grabbed, .Wanted, .Waiting, .Skipped]
+    for column in 0..5 {
         // The sum over no items is null.
         let n = maybe_count(counts, 0, column) ?? 0
         if n > 0 { items.push((states[column], n)) }
@@ -579,9 +617,9 @@ priv fn close_download(mut tx: bsqlite.Database, id: i64, state: str, move reaso
     )?
     // Closed before: its items may belong to another download by now.
     if closed == 0 { return }
-    // Without a date it could only have been claimed by hand.
+    // Without a date, or skipped, it could only have been claimed by hand.
     let _ = tx.exec_params("""
-        UPDATE item SET state = CASE WHEN available_on IS NULL THEN 'waiting' ELSE 'wanted' END
+        UPDATE item SET state = CASE WHEN available_on IS NULL OR skipped = 1 THEN 'waiting' ELSE 'wanted' END
         WHERE state = 'grabbed' AND id IN (SELECT item_id FROM download_item WHERE download_id = ?)
     """, [bsqlite.OwnedVal.Int(id)])?
 }

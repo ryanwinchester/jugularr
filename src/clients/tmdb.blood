@@ -116,6 +116,13 @@ pub fn show(s: jugularr.settings.Settings, id: u64) -> Show needs { http.Client 
     }
 }
 
+/// TMDB's id for a show, by its id on TVDB.
+pub fn show_by_tvdb(s: jugularr.settings.Settings, tvdb_id: u64) -> u64 needs { http.Client } fails { jugularr.api.Error } {
+    let r: FindReply = get(s, "$BASE/find/$tvdb_id?external_source=tvdb_id")?
+    if r.tv_results.is_empty() { fail .Missing { service: SERVICE.clone() } }
+    r.tv_results[0].id
+}
+
 pub fn episodes(s: jugularr.settings.Settings, show_id: u64, season: u64) -> Vec<Episode> needs { http.Client } fails { jugularr.api.Error } {
     let r: SeasonReply = get(s, "$BASE/tv/$show_id/season/$season")?
     [Episode {
@@ -226,6 +233,8 @@ priv struct ShowReply {
 
 @derive(std.Json, Copy) priv struct SeasonSummary { season_number: u64 }
 @derive(std.Json, Copy) priv struct ExternalIds { tvdb_id: Option<u64> }
+@derive(std.Json) priv struct FindReply { tv_results: Vec<FoundShow> }
+@derive(std.Json, Copy) priv struct FoundShow { id: u64 }
 @derive(std.Json) priv struct SeasonReply { episodes: Vec<EpisodeReply> }
 
 @derive(std.Json)

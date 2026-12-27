@@ -148,7 +148,7 @@ priv fn suits_pack(season: Vec<jugularr.store.Item>) -> bool {
                 wanted += 1
                 if i.searches >= LONELY_SEARCHES { lonely = true }
             }
-            .Grabbed | .Have => {}
+            .Grabbed | .Have | .Skipped => {}
         }
     }
     season.len() > 1 && (wanted * 2 >= season.len() || lonely)
@@ -221,7 +221,8 @@ priv fn label_of(t: jugularr.Title, item: jugularr.store.Item) -> str {
     match t.kind { .Movie => jugularr.library.label(t), .Show => "${jugularr.library.label(t)} ${code(item.season, item.episode)}" }
 }
 
-priv fn code(season: u64, episode: u64) -> str {
+/// `S02E03`
+pub fn code(season: u64, episode: u64) -> str {
     let s = if season < 10 { "S0$season" } else { "S$season" }
     if episode < 10 { "${s}E0$episode" } else { "${s}E$episode" }
 }
@@ -292,7 +293,8 @@ priv fn bring_in(mut db: bsqlite.Database, s: jugularr.settings.Settings, d: jug
         if finished_before(part) is .Some(target) { files.push((part.item_id, target)) } else { left.push(part.clone()) }
     }
     if !left.is_empty() {
-        let moves = try { plan(s, title, path, left, if parts.len() != 1 { .Many } else if trusted(d) { .Trusted } else { .One })? } catch {
+        let there = jugularr.store.files(mut db, d.title_id)?
+        let moves = try { plan(s, title, path, left, there, if parts.len() != 1 { .Many } else if trusted(d) { .Trusted } else { .One })? } catch {
             jugularr.library.Error.NoVideo => []
             e => return stuck(mut db, d, "$e", now)?
         }
@@ -357,7 +359,7 @@ priv struct Move { from: str, to: str, items: Vec<i64> }
 
 /// Matches the videos of a download to the items it was meant to bring. Items without one are left
 /// out.
-priv fn plan(s: jugularr.settings.Settings, t: jugularr.Title, path: str, parts: Vec<jugularr.store.Part>, aim: Aim) -> Vec<Move> needs { std.sys.Fs } fails { jugularr.library.Error } {
+priv fn plan(s: jugularr.settings.Settings, t: jugularr.Title, path: str, parts: Vec<jugularr.store.Part>, there: Vec<(u64, str)>, aim: Aim) -> Vec<Move> needs { std.sys.Fs } fails { jugularr.library.Error } {
     let videos = jugularr.library.videos(path)?
     if t.kind is .Movie {
         // Samples and extras are smaller.
@@ -371,7 +373,7 @@ priv fn plan(s: jugularr.settings.Settings, t: jugularr.Title, path: str, parts:
     if aim is .Trusted {
         let from = videos[0].path.clone()
         for v in videos { if jugularr.library.episodes_in(v.path, path) == .Some(only) { from = v.path.clone(); break } }
-        let to = jugularr.library.episode_path(s, t, only, from)?
+        let to = jugularr.library.episode_path(s, t, only, there, from)?
         return [Move { from, to, items: [parts[0].item_id] }]
     }
     for v in videos {
@@ -385,7 +387,7 @@ priv fn plan(s: jugularr.settings.Settings, t: jugularr.Title, path: str, parts:
         let items = [p.item_id for p in parts if p.season == e.season && e.first <= p.episode && p.episode <= e.last && !placed.contains(p.item_id)]
         if items.is_empty() { continue }
         for id in items { placed.insert(id) }
-        moves.push(Move { from: v.path.clone(), to: jugularr.library.episode_path(s, t, e, v.path)?, items })
+        moves.push(Move { from: v.path.clone(), to: jugularr.library.episode_path(s, t, e, there, v.path)?, items })
     }
     moves
 }

@@ -6,6 +6,7 @@ usage: jugularr check                        try every service and folder in .en
        jugularr search WORDS                 find a movie or show, and its id
        jugularr request movie ID             add a movie to look for
        jugularr request show ID [SEASON...]  add seasons of a show, or all of them and those to come
+       jugularr migrate [--yes]              show what Radarr and Sonarr hold, or take it over
        jugularr status                       show how every request is doing
        jugularr run                          do it all, with a web page, until stopped
 
@@ -37,6 +38,7 @@ priv fn act(args: Vec<str>) -> u8 needs { http.Client, std.sys.Clock, std.sys.En
     let good = match command {
         "check" | "status" | "run" => args.len() == 1
         "search" => args.len() > 1
+        "migrate" => args.len() == 1 || args.len() == 2 && args[1] == "--yes"
         "request" => !numbers.is_empty() && (args[1] == "show" || args[1] == "movie" && numbers.len() == 1)
         _ => false
     }
@@ -51,6 +53,7 @@ priv fn act(args: Vec<str>) -> u8 needs { http.Client, std.sys.Clock, std.sys.En
         return 0
     }
     if command == "run" { return run(s)? }
+    if command == "migrate" { return migrate(s, args.len() == 2)? }
     let db = open(s)?
     defer bsqlite.Database.close(move db)
     if command == "status" { jugularr.commands.status(mut db)? }
@@ -73,17 +76,29 @@ priv fn open(s: jugularr.settings.Settings) -> bsqlite.Database needs { std.sys.
 /// Runs the worker and the web page side by side. If either ends, so does the other.
 priv fn run(s: jugularr.settings.Settings) -> u8 needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } fails { jugularr.commands.Stopped } {
     // Two of them would send everything twice.
-    let held = try { std.sys.Fs.try_lock_path(s.database)? } catch { e => fail jugularr.commands.Stopped { why: "$e" } }
-    let .Some(lock) = held else {
-        std.sys.Stdio.eprintln("jugularr is already running on ${s.database}")
-        return 1
-    }
+    let lock = hold(s)?
     defer std.sys.Fs.Lock.release(move lock)
     // Creates or upgrades the database, before both of them open it.
     let db = open(s)?
     bsqlite.Database.close(move db)
     race { work(s)?, serve(s)? }
     0
+}
+
+priv fn migrate(s: jugularr.settings.Settings, save: bool) -> u8 needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { jugularr.commands.Stopped } {
+    let lock = hold(s)?
+    defer std.sys.Fs.Lock.release(move lock)
+    let db = open(s)?
+    defer bsqlite.Database.close(move db)
+    jugularr.migrate.run(mut db, s, save, std.sys.Clock.wall())?
+    0
+}
+
+/// Makes sure no other `run` or `migrate` uses the database.
+priv fn hold(s: jugularr.settings.Settings) -> std.sys.Fs.Lock needs { std.sys.Fs } fails { jugularr.commands.Stopped } {
+    let held = try { std.sys.Fs.try_lock_path(s.database)? } catch { e => fail jugularr.commands.Stopped { why: "$e" } }
+    let .Some(lock) = move held else { fail jugularr.commands.Stopped { why: "jugularr is already running on ${s.database}" } }
+    lock
 }
 
 priv fn work(s: jugularr.settings.Settings) needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } fails { jugularr.commands.Stopped } {

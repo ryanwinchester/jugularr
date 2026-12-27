@@ -92,7 +92,30 @@ test "episodes are filed by season" {
         let s = jugularr.fixtures.settings()
         std.sys.Fs.make_dir_all("/media/shows")?
         let show = jugularr.Title { kind: .Show, ..movie("Man with a Camera") }
-        assert episode_path(s, show, Episodes { season: 2, first: 3, last: 3 }, "/d/x.mkv")? == "/media/shows/Man with a Camera (1927) [tmdbid-7]/Season 02/Man with a Camera (1927) S02E03.mkv"
-        assert episode_path(s, show, Episodes { season: 0, first: 9, last: 10 }, "/d/x.MP4")? == "/media/shows/Man with a Camera (1927) [tmdbid-7]/Season 00/Man with a Camera (1927) S00E09-E10.mp4"
+        assert episode_path(s, show, Episodes { season: 2, first: 3, last: 3 }, [], "/d/x.mkv")? == "/media/shows/Man with a Camera (1927) [tmdbid-7]/Season 02/Man with a Camera (1927) S02E03.mkv"
+        assert episode_path(s, show, Episodes { season: 0, first: 9, last: 10 }, [], "/d/x.MP4")? == "/media/shows/Man with a Camera (1927) [tmdbid-7]/Season 00/Man with a Camera (1927) S00E09-E10.mp4"
+    }
+}
+
+test "new episodes join the folders a show already has" {
+    provide { std.sys.MemFs } {
+        let s = jugularr.fixtures.settings()
+        let show = jugularr.Title { kind: .Show, ..movie("Man with a Camera") }
+        for folder in ["/media/shows/Man with a Camera/Season 1", "/media/shows/Kids/Bluey", "/media/other/Man with a Camera"] { std.sys.Fs.make_dir_all(folder)? }
+        let cases = [
+            ("/media/shows/Man with a Camera/Season 1/a.mkv", 1u64, "/media/shows/Man with a Camera/Season 1")
+            ("/media/shows/Man with a Camera/Season 1/a.mkv", 2, "/media/shows/Man with a Camera/Season 02")
+            // No season folders.
+            ("/media/shows/Kids/Bluey/a.mkv", 1, "/media/shows/Kids/Bluey")
+            ("/media/shows/Kids/Bluey/a.mkv", 2, "/media/shows/Kids/Bluey/Season 02")
+            // Loose in the library, gone since, or outside it.
+            ("/media/shows/a.mkv", 1, "/media/shows/Man with a Camera (1927) [tmdbid-7]/Season 01")
+            ("/media/shows/Gone/Season 1/a.mkv", 1, "/media/shows/Man with a Camera (1927) [tmdbid-7]/Season 01")
+            ("/media/other/Man with a Camera/a.mkv", 1, "/media/shows/Man with a Camera (1927) [tmdbid-7]/Season 01")
+        ]
+        for (there, season, folder) in cases {
+            let path = episode_path(s, show, Episodes { season, first: 5, last: 5 }, [(1, there.clone())], "/d/x.mkv")?
+            assert std.path.parent(path)? == folder
+        }
     }
 }

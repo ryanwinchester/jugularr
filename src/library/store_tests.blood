@@ -309,3 +309,26 @@ test "trouble keeps the time it began until it ends" {
         assert troubles(mut db)?.is_empty()
     }
 }
+
+test "what is skipped is left alone until its season is asked for" {
+    provide { std.sys.MemFs } {
+        let db = memory()?
+        defer bsqlite.Database.close(move db)
+        let id = save_title(mut db, wings())?
+        let item = save_item(mut db, id, 1, 1, "One", 50, .Some(std.time.Date { year: 2020, month: 1, day: 1 }))?
+        skip(mut db, id, 1, 1)?
+        let today = std.time.Date { year: 2026, month: 1, day: 1 }
+        assert release(mut db, today)? == 0 && title_items(mut db, id)?[0].state is .Skipped
+        // Someone tries a release of it anyway, which fails.
+        let download = start_download(mut db, id, [item], "a", "a", 10, true)?
+        fail_download(mut db, download, "broken")?
+        assert title_items(mut db, id)?[0].state is .Skipped
+        request_seasons(mut db, id, Seasons { all: false, numbers: [1] })?
+        assert release(mut db, today)? == 1
+        // Too late to skip it, and a file from elsewhere ends the search.
+        skip(mut db, id, 1, 1)?
+        assert title_items(mut db, id)?[0].state is .Wanted
+        take_over(mut db, id, 1, 1, "/media/a.mkv")?
+        assert title_items(mut db, id)?[0].state is .Have && files(mut db, id)? == [(1, "/media/a.mkv")]
+    }
+}

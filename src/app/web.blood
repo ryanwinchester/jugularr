@@ -75,13 +75,14 @@ priv fn choose_seasons(s: jugularr.settings.Settings, tmdb_id: u64) -> http.Resp
     let show = need(try { jugularr.tmdb.show(s, tmdb_id)? }, 502)?
     let db = open(s)?
     defer bsqlite.Database.close(move db)
-    let asked = need(try {
+    let nothing: Vec<jugularr.store.Item> = []
+    let (asked, items) = need(try {
         match jugularr.store.find_title(mut db, .Show, tmdb_id)? {
-            .Some(id) => jugularr.store.requested_seasons(mut db, id)?
-            .None => jugularr.store.Seasons { all: false, numbers: [] }
+            .Some(id) => (jugularr.store.requested_seasons(mut db, id)?, jugularr.store.title_items(mut db, id)?)
+            .None => (jugularr.store.Seasons { all: false, numbers: [] }, nothing)
         }
     }, 500)?
-    shown(200, show.name, "", jugularr.pages.seasons(show, asked))
+    shown(200, show.name, "", jugularr.pages.seasons(show, asked, [i.season for i in items if i.state is .Skipped]))
 }
 
 priv fn request_movie(s: jugularr.settings.Settings, tmdb_id: u64) -> http.Response needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { Halt } {

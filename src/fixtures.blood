@@ -9,6 +9,7 @@ pub fn settings() -> jugularr.settings.Settings {
         jellyfin_url: "https://jellyfin.local", jellyfin_key: std.Redacted.new("jelly-secret"),
         port: 7979, database: "jugularr.db", movies_dir: "/media/movies", shows_dir: "/media/shows",
         jellyfin_movies_dir: .None, jellyfin_shows_dir: .None, sabnzbd_downloads_dir: .None, downloads_dir: .None,
+        radarr_url: .None, radarr_key: .None, sonarr_url: .None, sonarr_key: .None,
     }
 }
 

@@ -1,0 +1,66 @@
+namespace jugularr.numbering
+
+priv fn day(text: str) -> Option<std.time.Date> { try { std.time.parse_date(text)? }.ok() }
+
+/// `file`, `want` or `skip` in Sonarr.
+priv fn theirs(season: u64, number: u64, date: str, state: str) -> jugularr.arr.Episode {
+    jugularr.arr.Episode {
+        season, number, name: "", airs_on: day(date), monitored: state == "want",
+        file: if state == "file" { .Some("S${season}E$number") } else { .None },
+    }
+}
+
+priv fn ours(season: u64, number: u64, date: str) -> jugularr.tmdb.Episode {
+    jugularr.tmdb.Episode { season, number, name: "", airs_on: day(date), minutes: 0 }
+}
+
+/// One word per episode: its file, `want`, or `skip`, with `?` if it was unclear.
+priv fn told(a: [jugularr.arr.Episode], b: [jugularr.tmdb.Episode]) -> str {
+    let o = settle(a.to_vec(), b.to_vec(), std.time.Date { year: 2020, month: 1, day: 1 })
+    let words: Vec<str> = []
+    for e in o.settled {
+        let word = match e.fate { .Have { file } => file.clone(), .Want => "want", .Skip => "skip" }
+        words.push(if o.unclear.contains((e.season, e.number)) { "$word?" } else { word })
+    }
+    for e in o.strays { words.push("+S${e.season}E${e.number}") }
+    std.text.join(words, " ")
+}
+
+test "seasons numbered alike go by number, even when the dates are a day off" {
+    let a = [theirs(1, 1, "2010-01-02", "file"), theirs(1, 2, "2010-01-02", "skip"), theirs(1, 3, "2010-01-09", "want")]
+    assert told(a, [ours(1, 1, "2010-01-01"), ours(1, 2, "2010-01-01"), ours(1, 3, "2010-01-08")]) == "S1E1 skip want"
+}
+
+test "an episode that Sonarr counts as two is had, wanted or skipped by both halves" {
+    let b = [ours(4, 1, "2007-09-27"), ours(4, 2, "2007-10-04"), ours(4, 3, "2007-10-11")]
+    for (first, second, told_so) in [("file", "file", "S4E1 S4E3 S4E5"), ("want", "want", "S4E1 want S4E5"), ("file", "want", "S4E1 skip? S4E5")] {
+        let a = [
+            theirs(4, 1, "2007-09-27", "file"), theirs(4, 2, "2007-09-27", "file")
+            theirs(4, 3, "2007-10-04", first), theirs(4, 4, "2007-10-04", second), theirs(4, 5, "2007-10-11", "file")
+        ]
+        assert told(a, b) == told_so
+    }
+}
+
+test "two episodes that Sonarr counts as one are both had" {
+    let a = [theirs(1, 1, "2010-01-01", "file"), theirs(1, 2, "2010-01-08", "file"), theirs(1, 3, "2010-01-15", "want")]
+    let b = [ours(1, 1, "2010-01-01"), ours(1, 2, "2010-01-01"), ours(1, 3, "2010-01-08"), ours(1, 4, "2010-01-15")]
+    assert told(a, b) == "S1E1 S1E1 S1E2 want"
+}
+
+test "a season split in two is followed by date, a day off or not" {
+    let a = [theirs(1, 1, "2010-01-02", "file"), theirs(1, 2, "2010-01-09", "file"), theirs(2, 1, "2010-06-02", "file"), theirs(2, 2, "2010-06-09", "want")]
+    let b = [ours(1, 1, "2010-01-01"), ours(1, 2, "2010-01-08"), ours(1, 3, "2010-06-01"), ours(1, 4, "2010-06-08")]
+    assert told(a, b) == "S1E1 S1E2 S2E1 want"
+}
+
+test "what aired and Sonarr doesn't list is skipped; what is to come follows its season" {
+    let a = [theirs(1, 1, "2010-01-01", "skip"), theirs(2, 1, "2019-12-01", "want")]
+    let b = [ours(1, 1, "2010-01-01"), ours(1, 2, "2010-03-01"), ours(1, 3, "2030-01-01"), ours(2, 1, "2019-12-01"), ours(2, 2, "2030-01-01"), ours(3, 1, "")]
+    assert told(a, b) == "skip skip? skip want want want"
+}
+
+test "files TMDB has no episode for are named, and specials keep to themselves" {
+    let a = [theirs(0, 1, "2010-01-01", "file"), theirs(1, 1, "2010-01-01", "want"), theirs(1, 2, "2010-01-08", "file")]
+    assert told(a, [ours(1, 1, "2010-01-01")]) == "want +S0E1 +S1E2"
+}

@@ -1,0 +1,158 @@
+/// Radarr and Sonarr, whose interfaces are alike: what they hold, to take it over. Only ever reads.
+namespace jugularr.arr
+
+/// One of the two programs. `service` is its name for people.
+pub struct Server { pub service: str, pub url: str, pub key: std.Redacted<str> }
+
+pub fn radarr(s: jugularr.settings.Settings) -> Option<Server> { server("Radarr", s.radarr_url, s.radarr_key) }
+pub fn sonarr(s: jugularr.settings.Settings) -> Option<Server> { server("Sonarr", s.sonarr_url, s.sonarr_key) }
+
+priv fn server(service: str, url: Option<str>, key: Option<std.Redacted<str>>) -> Option<Server> {
+    let .Some(address) = url else { return .None }
+    let .Some(secret) = key else { return .None }
+    .Some(Server { service: service.clone(), url: address.clone(), key: secret.clone() })
+}
+
+@derive(Eq, std.Show)
+pub struct Movie {
+    pub title: str,
+    pub year: u64,
+    pub tmdb_id: u64,
+    /// Whether it is looked for.
+    pub monitored: bool,
+    /// Its file, under the library folder.
+    pub file: Option<str>,
+}
+
+@derive(Eq, std.Show)
+pub struct Show {
+    /// Sonarr's own.
+    pub id: u64,
+    pub title: str,
+    pub tvdb_id: u64,
+    pub tmdb_id: Option<u64>,
+    pub monitored: bool,
+    /// Whether seasons to come are looked for as well.
+    pub follows: bool,
+    /// Numbered by season and episode, unlike anime and daily shows.
+    pub standard: bool,
+    /// The library folder it is in, as Sonarr sees it.
+    pub root: str,
+}
+
+/// An episode by its number on TVDB, which may not be its number on TMDB.
+@derive(Eq, std.Show)
+pub struct Episode {
+    pub season: u64,
+    pub number: u64,
+    pub name: str,
+    pub airs_on: Option<std.time.Date>,
+    pub monitored: bool,
+    /// Its file, under the library folder. Two episodes may share one.
+    pub file: Option<str>,
+}
+
+pub fn movies(server: Server) -> Vec<Movie> needs { http.Client } fails { jugularr.api.Error } {
+    let replies: Vec<MovieReply> = get(server, "movie")?
+    [Movie {
+        title: m.title.clone(), year: m.year, tmdb_id: m.tmdbId, monitored: m.monitored,
+        file: match m.movieFile { .Some(f) => .Some(under(root_of(m.rootFolderPath, m.path), f.path)), .None => .None },
+    } for m in replies]
+}
+
+pub fn shows(server: Server) -> Vec<Show> needs { http.Client } fails { jugularr.api.Error } {
+    let replies: Vec<ShowReply> = get(server, "series")?
+    [Show {
+        id: r.id, title: r.title.clone(), tvdb_id: r.tvdbId, tmdb_id: if r.tmdbId is .Some(id) && id > 0 { .Some(id) } else { .None },
+        monitored: r.monitored,
+        // Version 3 doesn't say, and follows them.
+        follows: r.monitorNewItems != .Some("none"), standard: r.seriesType == "standard",
+        root: root_of(r.rootFolderPath, r.path),
+    } for r in replies]
+}
+
+/// Every episode of a show, in order.
+pub fn episodes(server: Server, show: Show) -> Vec<Episode> needs { http.Client } fails { jugularr.api.Error } {
+    let replies: Vec<EpisodeReply> = get(server, "episode?seriesId=${show.id}")?
+    let files: Vec<FileReply> = get(server, "episodefile?seriesId=${show.id}")?
+    let paths: Map<u64, str> = Map.new()
+    for f in files { paths.insert(f.id, under(show.root, f.path)) }
+    let all = [Episode {
+        season: e.seasonNumber, number: e.episodeNumber, name: (e.title ?? "").clone(), monitored: e.monitored,
+        airs_on: if e.airDate is .Some(d) { try { std.time.parse_date(d)? }.ok() } else { .None },
+        file: paths.lookup(e.episodeFileId),
+    } for e in replies]
+    all.sort_by({ (a: Episode, b: Episode) -> Ordering => if a.season == b.season { a.number.cmp(b.number) } else { a.season.cmp(b.season) } })
+    all
+}
+
+/// The names of what is being downloaded.
+pub fn downloading(server: Server) -> Vec<str> needs { http.Client } fails { jugularr.api.Error } {
+    let queue: Queue = get(server, "queue?pageSize=1000")?
+    [(r.title ?? "something without a name").clone() for r in queue.records]
+}
+
+/// Every movie comes in one reply, at a few thousand bytes each.
+priv const MOST_BYTES: u64 = 268_435_456
+
+priv fn get<T: std.Json>(server: Server, what: str) -> T needs { http.Client } fails { jugularr.api.Error } {
+    let request = http.ClientRequest.get("${server.url}/api/v3/$what").with_max_response_bytes(MOST_BYTES)
+        .with_timeout(http.ClientTimeout { headers_ms: 120_000, total_ms: 300_000 })
+        .with_header("X-Api-Key", server.key.expose()) catch {
+        _ => fail jugularr.api.Error.Unauthorized { service: server.service.clone(), detail: "" }
+    }
+    jugularr.api.fetch_json<T>(server.service, move request)?
+}
+
+/// The library folder something is in. Older versions don't say.
+priv fn root_of(given: Option<str>, path: str) -> str {
+    if given is .Some(root) { return root.clone() }
+    std.path.parent(path) ?? ""
+}
+
+/// `path` without the library folder at its front.
+priv fn under(root: str, path: str) -> str {
+    let folder = std.text.strip_suffix(root, "/") ?? root.clone()
+    (std.text.strip_prefix(path, "$folder/") ?? path).clone()
+}
+
+@derive(std.Json)
+priv struct MovieReply {
+    title: str,
+    year: u64,
+    tmdbId: u64,
+    monitored: bool,
+    path: str,
+    rootFolderPath: Option<str>,
+    movieFile: Option<MovieFile>,
+}
+
+@derive(std.Json) priv struct MovieFile { path: str }
+
+@derive(std.Json)
+priv struct ShowReply {
+    id: u64,
+    title: str,
+    tvdbId: u64,
+    tmdbId: Option<u64>,
+    monitored: bool,
+    monitorNewItems: Option<str>,
+    seriesType: str,
+    path: str,
+    rootFolderPath: Option<str>,
+}
+
+@derive(std.Json)
+priv struct EpisodeReply {
+    seasonNumber: u64,
+    episodeNumber: u64,
+    title: Option<str>,
+    airDate: Option<str>,
+    monitored: bool,
+    /// 0 without one.
+    episodeFileId: u64,
+}
+
+@derive(std.Json) priv struct FileReply { id: u64, path: str }
+@derive(std.Json) priv struct Queue { records: Vec<QueueRecord> }
+@derive(std.Json) priv struct QueueRecord { title: Option<str> }

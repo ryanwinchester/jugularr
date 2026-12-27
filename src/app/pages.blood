@@ -84,11 +84,11 @@ pub fn summary(p: jugularr.store.Progress) -> str {
 }
 
 priv fn state_words(state: jugularr.store.Item.State) -> str {
-    match state { .Have => "in the library", .Grabbed => "downloading", .Wanted => "wanted", .Waiting => "not out yet" }
+    match state { .Have => "in the library", .Grabbed => "downloading", .Wanted => "wanted", .Waiting => "not out yet", .Skipped => "skipped" }
 }
 
 priv fn state_class(state: jugularr.store.Item.State) -> str {
-    match state { .Have => "have", .Grabbed => "grabbed", .Wanted => "wanted", .Waiting => "waiting" }
+    match state { .Have => "have", .Grabbed => "grabbed", .Wanted => "wanted", .Waiting | .Skipped => "waiting" }
 }
 
 priv fn notices(troubles: Vec<jugularr.store.Trouble>, now: i64) -> html.Html {
@@ -116,12 +116,13 @@ pub fn results(query: str, found: Vec<Found>) -> html.Html {
     html"<h1>Results for “$query”</h1><ul class='hits'>$rows</ul>"
 }
 
-/// Choosing seasons of a show. `asked` are those it was asked for before.
-pub fn seasons(show: jugularr.tmdb.Show, asked: jugularr.store.Seasons) -> html.Html {
+/// Choosing seasons of a show. `asked` are those it was asked for before, `gaps` those of them in
+/// which something is skipped.
+pub fn seasons(show: jugularr.tmdb.Show, asked: jugularr.store.Seasons, gaps: Vec<u64>) -> html.Html {
     let boxes: Vec<html.Html> = []
     for n in show.seasons {
         let name = if n == 0 { "Specials" } else { "Season $n" }
-        boxes.push(if asked.numbers.contains(n) || asked.all && n > 0 {
+        boxes.push(if !gaps.contains(n) && (asked.numbers.contains(n) || asked.all && n > 0) {
             html"<label class='soft'><input type='checkbox' checked disabled> $name</label>"
         } else {
             html"<label><input type='checkbox' name='season' value='$n'> $name</label>"
@@ -169,7 +170,7 @@ ${history(attempts, now)}
 priv fn movie_part(id: i64, items: Vec<jugularr.store.Item>) -> html.Html {
     if items.is_empty() { return html.Html.empty() }
     let date = if items[0].available_on is .Some(d) { "Out at home from about ${std.time.format_date(d)}." } else { "No release date is known yet." }
-    let pick = if items[0].state is .Wanted | .Waiting { html"<p><a href='/title/$id/releases?item=${items[0].id}'>Pick a release yourself</a></p>" } else { html.Html.empty() }
+    let pick = if items[0].state is .Wanted | .Waiting | .Skipped { html"<p><a href='/title/$id/releases?item=${items[0].id}'>Pick a release yourself</a></p>" } else { html.Html.empty() }
     html"<p>$date</p>$pick"
 }
 
@@ -184,8 +185,8 @@ priv fn show_part(id: i64, items: Vec<jugularr.store.Item>) -> html.Html {
         while to < items.len() && items[to].season == season {
             let i: view jugularr.store.Item = items[to]
             let date = if i.available_on is .Some(d) { std.time.format_date(d) } else { "no date" }
-            let pick = if i.state is .Wanted | .Waiting {
-                missing += 1
+            let pick = if i.state is .Wanted | .Waiting | .Skipped {
+                if !(i.state is .Skipped) { missing += 1 }
                 html"<a href='/title/$id/releases?item=${i.id}'>Pick a release</a>"
             } else { html.Html.empty() }
             rows.push(html"<tr><td class='fixed'>${i.episode}</td><td class='name'>${i.name}</td><td class='fixed date'>$date</td><td class='fixed ${state_class(i.state)}'>${state_words(i.state)}</td><td class='fixed'>$pick</td></tr>")

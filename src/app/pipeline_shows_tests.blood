@@ -41,7 +41,7 @@ priv fn sized_feed(names: [str], size: u64) -> str { feed(names).replace("800000
 priv fn states(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
     let out = ""
     for i in jugularr.store.season(mut db, 1, 2)? {
-        out.push(match i.state { .Have => "H", .Grabbed => "G", .Wanted => "W", .Waiting => "-" })
+        out.push(match i.state { .Have => "H", .Grabbed => "G", .Wanted => "W", .Waiting => "-", .Skipped => "s" })
     }
     out
 }
@@ -231,5 +231,24 @@ test "SABnzbd being away is noted, and progress once it is back" {
         }
         assert jugularr.store.troubles(mut db)?.is_empty()
         assert jugularr.store.progress(mut db, 1)? is .Some(p) && p.percent == .Some(42)
+    }
+}
+
+test "an episode goes where the others were before us" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let db = wanting_season()?
+        defer bsqlite.Database.close(move db)
+        std.sys.Fs.make_dir_all("/media/shows/Man with a Camera/Season 2")?
+        jugularr.store.take_over(mut db, 1, 2, 1, "/media/shows/Man with a Camera/Season 2/one.mkv")?
+        let second = jugularr.store.due(mut db, 1000)?[0].id
+        let id = jugularr.store.start_download(mut db, 1, [second], "one", episode_name(2), 1000)?
+        jugularr.store.set_job(mut db, id, "job-1")?
+        std.sys.Fs.make_dir_all(PACK_AT)?
+        std.sys.write_text("$PACK_AT/x.mkv", "video")?
+        provide { http.Client.Stub(.empty()) } {
+            sabnzbd("", completed(episode_name(2), PACK_AT))
+            settle(mut db, jugularr.fixtures.settings(), 1010)?
+        }
+        assert std.sys.Fs.exists("/media/shows/Man with a Camera/Season 2/Man with a Camera (1958) S02E02.mkv")?
     }
 }

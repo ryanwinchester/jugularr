@@ -13,7 +13,8 @@ How the app is built and works is in [ARCHITECTURE.md](../ARCHITECTURE.md).
 | 3. One movie from the command line | It appears in Jellyfin, even if the app is killed midway | Done with stand-ins for TMDB, NZBGeek and Usenet; not yet with the real ones |
 | 4. TV | Single episodes, season packs and newly aired episodes work | Done with the same stand-ins; not yet with the real ones |
 | 5. Web UI | You can search, request, see status, retry and pick a release by hand | Done with the same stand-ins |
-| 6. Migration | The Sonarr and Radarr libraries are imported and nothing downloads twice | |
+| 6. Migration | The Sonarr and Radarr libraries are imported and nothing downloads twice | Done with real Radarr and Sonarr and a stand-in TMDB; not yet with your libraries |
+| 7. Releases | A version tag makes GitHub build, test and publish programs for each platform | |
 
 The app uses its own SABnzbd category, so it can run beside the current stack until step 6.
 
@@ -30,6 +31,25 @@ Put off on 2026-12-27; development goes on with stand-ins. Until these are done,
 - [ ] One movie and one show arrive in Jellyfin
 - [ ] See how often TMDB numbers episodes differently from release names. The Office, season 4, is a likely case.
 - [ ] See that posters load on the web page
+- [ ] Radarr and Sonarr: `RADARR_URL`, `RADARR_KEY`, `SONARR_URL` and `SONARR_KEY`; then read what `jugularr migrate` prints before running it with `--yes`
+- [ ] Clicking through the web page failed in the demo of 2026-12-27, cause unknown. It worked in Chromium, and the demo's log showed no search from the browser that failed.
+
+## Step 7: releases built by GitHub
+
+GitHub Actions builds each program on a machine of its own kind, because cross-building fails at the link step (see Risks).
+
+- [ ] Every push runs `./scripts/check` on Linux and macOS.
+- [ ] A tag such as `v0.1.0` builds for:
+  - Linux x86-64
+  - Linux arm64
+  - macOS arm64
+  - Windows x86-64, if it works. Blood's support for it is experimental and jugularr has never been tried there. The other platforms don't wait for it.
+- [ ] Each program passes the tests and answers on its web page before it is published.
+- [ ] The release holds one archive per platform, with `.env.example` and the README, and a `SHA256SUMS.txt`.
+- [ ] The Linux programs are built on the oldest Ubuntu that GitHub offers, so they run on older systems too.
+- [ ] The README says how to install one.
+
+To decide first: a license, since the repository is public and has none; and whether to publish a container image as well, since jugularr is meant to run in Docker. macOS warns about programs that aren't signed, which needs a paid Apple account to avoid.
 
 ## Scope
 
@@ -54,6 +74,8 @@ Not in the first version: anime numbering, daily shows, torrents, more than one 
 - The web page answers one request at a time, so it waits while TMDB or NZBGeek is slow to answer another.
 - A web site that points its own name at this machine's address (DNS rebinding) could use the page from the browser of someone at home. Forms from other sites are refused, but this isn't caught.
 - What a finished download holds besides the film, such as a sample, stays in SABnzbd's folder.
+- `migrate` takes over from one Radarr and one Sonarr, each with one library folder. Files in a second folder count as missing, so their movies are left out and their episodes skipped.
+- Requests still waiting for approval in Seerr aren't taken over.
 - Subtitles that come as separate files aren't imported.
 
 ## How step 1 was tested
@@ -93,3 +115,11 @@ The same stand-ins, with the page used over HTTP and in a headless browser: ever
 Then the page was loaded and asked for things as fast as it would go, about 2,600 requests, while the app was killed at random moments. Everything arrived whole and no release was fetched twice. A few requests failed, which led to a fault: on a brand new database the page and the worker could both try to create the tables. After the fix, 196,000 loads over 40 new databases had no errors.
 
 With 1,000 shows of 40 episodes, the front page takes 50 ms.
+
+## How step 6 was tested
+
+Radarr 7.1.2 and Sonarr 4.0.20 ran for real, with real details of three movies and two shows and made-up video files. TMDB was a stand-in that counted one show's hour-long episodes once, 14 in season 4 where Sonarr has 19, and gave the other's dates a day earlier. Every file was matched to its own episode. A file with two episodes counted for both, and what was missing or left out on purpose came out so.
+
+The migration was killed 80 times at random moments. Each title was saved whole or not at all, and running it again always gave the same result. Wrong keys, wrong folders, a missing file and a running `jugularr` were each refused or reported, with nothing saved wrongly.
+
+A library of 3,000 movies showed one fault, now fixed: Radarr's answer was larger than the HTTP client accepts by default.

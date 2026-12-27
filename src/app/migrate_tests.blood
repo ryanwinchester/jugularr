@@ -1,0 +1,88 @@
+namespace jugularr.migrate
+
+priv const MOVIES: str = r#"[
+    {"title": "Wings", "year": 1927, "path": "/movies/Wings", "monitored": true, "rootFolderPath": "/movies", "tmdbId": 1, "movieFile": {"path": "/movies/Wings/d.mkv"}},
+    {"title": "Gone", "year": 2000, "path": "/movies/Gone", "monitored": true, "rootFolderPath": "/movies", "tmdbId": 2, "movieFile": {"path": "/movies/Gone/g.mkv"}},
+    {"title": "Parasite", "year": 2019, "path": "/movies/Parasite", "monitored": true, "tmdbId": 3},
+    {"title": "Unwanted", "year": 2019, "path": "/movies/Unwanted", "monitored": false, "tmdbId": 4},
+    {"title": "Withdrawn", "year": 2019, "path": "/movies/Withdrawn", "monitored": true, "tmdbId": 5}]"#
+
+priv fn settings() -> jugularr.settings.Settings {
+    let s = jugularr.fixtures.settings()
+    s.radarr_url = .Some("http://radarr"); s.radarr_key = .Some(std.Redacted.new("radarr-secret"))
+    s.sonarr_url = .Some("http://sonarr"); s.sonarr_key = .Some(std.Redacted.new("sonarr-secret"))
+    s
+}
+
+priv fn movie(id: u64, name: str) -> str {
+    "{\"id\": $id, \"title\": \"$name\", \"original_title\": \"$name\", \"release_date\": \"2019-01-01\", \"release_dates\": {\"results\": []}, \"alternative_titles\": {\"titles\": []}}"
+}
+
+/// Radarr with `MOVIES`, and Sonarr with a show of which episode 1 is there, 2 was deleted on
+/// purpose and 3 is missing.
+priv fn services(queue: str) needs { http.ClientStubCtrl } {
+    http.ClientStubCtrl.on(.Get, .Target { target: "/api/v3/queue?pageSize=1000" }, 200, "{\"records\": [$queue]}")
+    http.ClientStubCtrl.on_get("/api/v3/movie", 200, MOVIES)
+    http.ClientStubCtrl.on_get("/3/movie/1", 200, movie(1, "Wings"))
+    http.ClientStubCtrl.on_get("/3/movie/3", 200, movie(3, "Parasite"))
+    http.ClientStubCtrl.on_get("/3/movie/5", 404, "{}")
+    http.ClientStubCtrl.on_get("/api/v3/series", 200, r#"[{"title": "Man with a Camera", "path": "/tv/Man with a Camera", "monitored": true, "monitorNewItems": "all", "tvdbId": 77424, "seriesType": "standard", "rootFolderPath": "/tv", "id": 1}]"#)
+    http.ClientStubCtrl.on(.Get, .Target { target: "/api/v3/episode?seriesId=1" }, 200, r#"[
+        {"episodeFileId": 7, "seasonNumber": 1, "episodeNumber": 1, "airDate": "1958-10-10", "monitored": true},
+        {"episodeFileId": 0, "seasonNumber": 1, "episodeNumber": 2, "airDate": "1958-10-17", "monitored": false},
+        {"episodeFileId": 0, "seasonNumber": 1, "episodeNumber": 3, "airDate": "1958-10-24", "monitored": true}]"#)
+    http.ClientStubCtrl.on(.Get, .Target { target: "/api/v3/episodefile?seriesId=1" }, 200, r#"[{"path": "/tv/Man with a Camera/Season 1/a.mkv", "id": 7}]"#)
+    http.ClientStubCtrl.on_get("/3/find/77424", 200, r#"{"tv_results": [{"id": 5908}]}"#)
+    http.ClientStubCtrl.on_get("/3/tv/5908", 200, r#"{"id": 5908, "name": "Man with a Camera", "first_air_date": "1958-10-10", "seasons": [{"season_number": 1}], "external_ids": {"tvdb_id": 77424}, "alternative_titles": {"results": []}}"#)
+    http.ClientStubCtrl.on_get("/3/tv/5908/season/1", 200, r#"{"episodes": [{"episode_number": 1, "air_date": "1958-10-10"}, {"episode_number": 2, "air_date": "1958-10-17"}, {"episode_number": 3, "air_date": "1958-10-24"}]}"#)
+}
+
+priv fn library() needs { std.sys.Fs } fails { std.sys.IoError } {
+    for (folder, file) in [("/media/movies/Wings", "d.mkv"), ("/media/shows/Man with a Camera/Season 1", "a.mkv")] {
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.write_text("$folder/$file", "x")?
+    }
+}
+
+/// Runs it once in 2026, and returns what stopped it, if anything.
+priv fn go(mut db: bsqlite.Database, save: bool, queue: str = "") -> str needs { std.sys.Fs, std.sys.Stdio } {
+    provide { http.Client.Stub(.empty()) } {
+        services(queue)
+        try { run(mut db, settings(), save, std.time.Timestamp { ns: 1_780_000_000_000_000_000 })?; "" } catch { jugularr.commands.Stopped { why } => why }
+    }
+}
+
+priv fn saved(mut db: bsqlite.Database) -> Vec<str> needs { std.sys.Fs } fails { bsqlite.Error } {
+    [jugularr.pages.summary(p) for p in jugularr.store.overview(mut db)?]
+}
+
+test "what is there is kept, what was left out stays out, and only the rest is wanted" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        library()?
+        let db = bsqlite.Database.open_memory_rw()?
+        defer bsqlite.Database.close(move db)
+        jugularr.store.prepare(mut db)?
+        assert go(mut db, false) == "" && saved(mut db)?.is_empty()
+        let printed = std.sys.Stdio.CaptureControl.stdout_text()?
+        assert printed.contains("Gone (2000): left out, there is no /media/movies/Gone/g.mkv") && printed.contains("Withdrawn (2019): left out")
+        assert !printed.contains("Unwanted") && !printed.contains("secret")
+
+        let once = ["in the library", "wanted", "1 in the library, 1 wanted, 1 skipped"]
+        assert go(mut db, true) == "" && saved(mut db)? == once
+        assert go(mut db, true) == "" && saved(mut db)? == once
+        assert jugularr.store.files(mut db, 3)? == [(1, "/media/shows/Man with a Camera/Season 1/a.mkv")]
+        assert jugularr.store.requested_seasons(mut db, 3)? == jugularr.store.Seasons { all: true, numbers: [1] }
+    }
+}
+
+test "nothing is taken over while they download, or from a library we can't see" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let db = bsqlite.Database.open_memory_rw()?
+        defer bsqlite.Database.close(move db)
+        jugularr.store.prepare(mut db)?
+        assert go(mut db, true).starts_with("none of Radarr's 2 files are in /media/movies")
+        library()?
+        assert go(mut db, true, "{\"title\": \"Wings.1927\"}").starts_with("wait for those")
+        assert saved(mut db)?.is_empty()
+    }
+}

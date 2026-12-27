@@ -29,6 +29,9 @@ test "every problem is reported at once, without values" {
     assert problems("") == []
     assert problems("TMDB_TOKEN=\nSABNZBD_URL=sab:8080") == ["TMDB_TOKEN: is empty", "SABNZBD_URL: must start with http:// or https://"]
     assert problems("DOWNLOADS_DIR=/x") == ["SABNZBD_DOWNLOADS_DIR and DOWNLOADS_DIR: set both or neither"]
+    assert problems("RADARR_URL=http://radarr\nSONARR_URL=sonarr\nSONARR_KEY=") == [
+        "RADARR_URL and RADARR_KEY: set both or neither", "SONARR_URL: must start with http:// or https://", "SONARR_KEY: is empty"
+    ]
     let missing = try { let _ = decode(config.Loader.new())?; [] } catch { Error { problems } => problems }
     assert missing.len() == 8
 }

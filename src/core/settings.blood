@@ -20,11 +20,17 @@ pub struct Settings {
     /// One folder under its two names: SABnzbd's, and ours.
     @config.Config(key: "SABNZBD_DOWNLOADS_DIR") pub sabnzbd_downloads_dir: Option<str>,
     @config.Config(key: "DOWNLOADS_DIR") pub downloads_dir: Option<str>,
+    /// Only for `migrate`.
+    @config.Config(key: "RADARR_URL") pub radarr_url: Option<str>,
+    @config.Config(key: "RADARR_KEY") pub radarr_key: Option<std.Redacted<str>>,
+    @config.Config(key: "SONARR_URL") pub sonarr_url: Option<str>,
+    @config.Config(key: "SONARR_KEY") pub sonarr_key: Option<std.Redacted<str>>,
 }
 
-pub const KEYS: [str; 14] = [
+pub const KEYS: [str; 18] = [
     "TMDB_TOKEN", "NZBGEEK_KEY", "SABNZBD_URL", "SABNZBD_KEY", "JELLYFIN_URL", "JELLYFIN_KEY",
     "PORT", "DATABASE", "MOVIES_DIR", "SHOWS_DIR", "JELLYFIN_MOVIES_DIR", "JELLYFIN_SHOWS_DIR", "SABNZBD_DOWNLOADS_DIR", "DOWNLOADS_DIR",
+    "RADARR_URL", "RADARR_KEY", "SONARR_URL", "SONARR_KEY",
 ]
 
 /// What is wrong with the settings, one line each. Never quotes a value, which might be a key.
@@ -54,9 +60,13 @@ priv fn decode(move loader: config.Loader) -> Settings fails { Error } {
     if settings.sabnzbd_downloads_dir.is_some() != settings.downloads_dir.is_some() {
         problems.push("SABNZBD_DOWNLOADS_DIR and DOWNLOADS_DIR: set both or neither")
     }
+    need_pair(mut problems, "RADARR", settings.radarr_url, settings.radarr_key)
+    need_pair(mut problems, "SONARR", settings.sonarr_url, settings.sonarr_key)
     if !problems.is_empty() { fail Error { problems } }
     settings.sabnzbd_url = without_slash(settings.sabnzbd_url)
     settings.jellyfin_url = without_slash(settings.jellyfin_url)
+    if settings.radarr_url is .Some(url) { settings.radarr_url = .Some(without_slash(url)) }
+    if settings.sonarr_url is .Some(url) { settings.sonarr_url = .Some(without_slash(url)) }
     settings
 }
 
@@ -85,6 +95,13 @@ priv fn swap_folder(path: str, from: str, to: str) -> str {
 
 priv fn need_text(mut problems: Vec<str>, key: str, value: str) {
     if value.trim().is_empty() { problems.push("$key: is empty") }
+}
+
+/// The address and key of a program we can do without.
+priv fn need_pair(mut problems: Vec<str>, name: str, url: Option<str>, key: Option<std.Redacted<str>>) {
+    if url.is_some() != key.is_some() { problems.push("${name}_URL and ${name}_KEY: set both or neither") }
+    if url is .Some(u) && !is_web_address(u) { problems.push("${name}_URL: must start with http:// or https://") }
+    if key is .Some(k) { need_text(mut problems, "${name}_KEY", k.expose()) }
 }
 
 priv fn is_web_address(url: str) -> bool { url.starts_with("http://") || url.starts_with("https://") }

@@ -1,0 +1,38 @@
+namespace jugularr.arr
+
+// Cut down from what Radarr 7.1.2 and Sonarr 4.0.20 sent.
+
+priv fn at(service: str) -> Server { Server { service: service.clone(), url: "http://arr", key: std.Redacted.new("arr-secret") } }
+
+test "movies come with their file under the library folder" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/api/v3/movie", 200, r#"[
+            {"title": "Wings", "year": 1927, "path": "/movies/Wings (1927)", "hasFile": true, "monitored": true, "rootFolderPath": "/movies/", "tmdbId": 28966,
+             "movieFile": {"relativePath": "Wings.mkv", "path": "/movies/Wings (1927)/Wings.mkv", "size": 13528}},
+            {"title": "Parasite", "year": 2019, "path": "/movies/Parasite (2019)", "hasFile": false, "monitored": false, "tmdbId": 496243}]"#)
+        assert movies(at("Radarr"))? == [
+            Movie { title: "Wings", year: 1927, tmdb_id: 28966, monitored: true, file: .Some("Wings (1927)/Wings.mkv") }
+            Movie { title: "Parasite", year: 2019, tmdb_id: 496243, monitored: false, file: .None }
+        ]
+        let sent = http.ClientStubCtrl.requests()
+        assert !sent[0].url.contains("secret")
+    }
+}
+
+test "shows and episodes, two of them in one file" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/api/v3/series", 200, r#"[
+            {"title": "Man with a Camera", "path": "/tv/Man with a Camera", "monitored": true, "monitorNewItems": "none", "tvdbId": 77424, "tmdbId": 5908, "seriesType": "standard", "rootFolderPath": "/tv", "id": 1},
+            {"title": "Old", "path": "/tv/Old", "monitored": true, "tvdbId": 5, "tmdbId": 0, "seriesType": "daily", "id": 2}]"#)
+        http.ClientStubCtrl.on(.Get, .Target { target: "/api/v3/episode?seriesId=1" }, 200, r#"[
+            {"episodeFileId": 0, "seasonNumber": 1, "episodeNumber": 3, "title": "TBA", "hasFile": false, "monitored": false},
+            {"episodeFileId": 7, "seasonNumber": 1, "episodeNumber": 2, "airDate": "1958-10-10", "title": "Two", "hasFile": true, "monitored": true},
+            {"episodeFileId": 7, "seasonNumber": 1, "episodeNumber": 1, "airDate": "1958-10-10", "title": "One", "hasFile": true, "monitored": true}]"#)
+        http.ClientStubCtrl.on(.Get, .Target { target: "/api/v3/episodefile?seriesId=1" }, 200, r#"[{"path": "/tv/Man with a Camera/Season 1/a.mkv", "id": 7}]"#)
+        let all = shows(at("Sonarr"))?
+        assert [(s.tmdb_id, s.follows, s.standard, s.root.clone()) for s in all] == [(.Some(5908), false, true, "/tv"), (.None, true, false, "/tv")]
+        let found = episodes(at("Sonarr"), all[0])?
+        assert [e.name.clone() for e in found] == ["One", "Two", "TBA"]
+        assert [e.file.clone() for e in found] == [.Some("Man with a Camera/Season 1/a.mkv"), .Some("Man with a Camera/Season 1/a.mkv"), .None]
+    }
+}

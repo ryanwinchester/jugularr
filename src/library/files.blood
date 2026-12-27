@@ -73,11 +73,42 @@ pub fn movie_path(s: jugularr.settings.Settings, t: jugularr.Title, video: str) 
 }
 
 /// A free path in the library for the file of one or more episodes:
-/// `Man with a Camera (1958) [tmdbid-5908]/Season 02/Man with a Camera (1958) S02E03.mkv`.
-pub fn episode_path(s: jugularr.settings.Settings, t: jugularr.Title, e: Episodes, video: str) -> str needs { std.sys.Fs } fails { Error } {
+/// `Man with a Camera (1958) [tmdbid-5908]/Season 02/Man with a Camera (1958) S02E03.mkv`. If `there`, the files the
+/// show has with their seasons, are in other folders, it joins them.
+pub fn episode_path(s: jugularr.settings.Settings, t: jugularr.Title, e: Episodes, there: Vec<(u64, str)>, video: str) -> str needs { std.sys.Fs } fails { Error } {
     let name = "${label(t)} S${two_digits(e.season)}E${two_digits(e.first)}"
     if e.last > e.first { name.push("-E${two_digits(e.last)}") }
-    free_path(s.shows_dir, std.path.join(folder_name(t), "Season ${two_digits(e.season)}/$name"), video)?
+    let folder = season_folder(s.shows_dir, e.season, there) ?? std.path.join(folder_name(t), "Season ${two_digits(e.season)}")
+    free_path(s.shows_dir, std.path.join(folder, name), video)?
+}
+
+/// Where a season goes, under `library`, going by the files the show already has. Jellyfin takes a
+/// second folder for a second show.
+priv fn season_folder(library: str, season: u64, there: Vec<(u64, str)>) -> Option<str> needs { std.sys.Fs } {
+    let root = "${std.text.strip_suffix(library, "/") ?? library.clone()}/"
+    let show: Option<str> = .None
+    for (number, path) in there {
+        let folder = std.path.parent(path) ?? continue
+        let inside = std.text.strip_prefix(folder, root) ?? continue
+        // It may have been moved or renamed since.
+        if inside.is_empty() || !(std.sys.Fs.exists(folder) ?? false) { continue }
+        if number == season { return .Some(inside.clone()) }
+        if show.is_some() { continue }
+        // Without season folders the episodes are in the show's own.
+        if !is_season_folder(std.path.file_name(inside) ?? "") { show = .Some(inside.clone()); continue }
+        let outer = std.path.parent(inside) ?? ""
+        if !outer.is_empty() && outer != "." { show = .Some(outer.clone()) }
+    }
+    let .Some(home) = show else { return .None }
+    .Some(std.path.join(home, "Season ${two_digits(season)}"))
+}
+
+priv fn is_season_folder(name: str) -> bool {
+    let lower = std.text.ascii_lower_str(name)
+    if lower == "specials" { return true }
+    let number = std.text.strip_prefix(lower, "season") ?? std.text.strip_prefix(lower, "s") ?? return false
+    let _ = std.num.parse_u64(number.trim()) ?? return false
+    true
 }
 
 priv fn folder_name(t: jugularr.Title) -> str { "${label(t)} [tmdbid-${t.tmdb_id}]" }

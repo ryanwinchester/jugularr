@@ -82,6 +82,6 @@ pub fn work(mut db: bsqlite.Database, s: jugularr.settings.Settings) needs { htt
     }
 }
 
-priv fn print(line: str) needs { std.sys.Stdio } fails { Stopped } {
+pub fn print(line: str) needs { std.sys.Stdio } fails { Stopped } {
     unwrap(try { std.sys.Stdio.write_out("$line\n")? })?
 }

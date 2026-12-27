@@ -1,0 +1,165 @@
+/// Finds Sonarr's episodes among TMDB's, which may number them differently: Sonarr goes by TVDB.
+namespace jugularr.numbering
+
+/// What to do about an episode TMDB lists.
+@derive(Eq, std.Show)
+pub enum Fate {
+    /// Its file, under the library folder.
+    Have { file: str },
+    Want,
+    Skip,
+}
+
+@derive(Eq, std.Show)
+pub struct Settled {
+    pub season: u64,
+    pub number: u64,
+    pub fate: Fate,
+    /// Sonarr was looking for it, or would have.
+    pub monitored: bool,
+}
+
+@derive(Eq, std.Show)
+pub struct Outcome {
+    /// One for each of TMDB's episodes, in their order.
+    pub settled: Vec<Settled>,
+    /// Those that have aired and Sonarr knows nothing of, or can't tell apart. They are skipped,
+    /// since the library may well hold them under another number.
+    pub unclear: Vec<(u64, u64)>,
+    /// Episodes with a file that TMDB doesn't list.
+    pub strays: Vec<jugularr.arr.Episode>,
+}
+
+/// Both lists are in order.
+pub fn settle(theirs: Vec<jugularr.arr.Episode>, listed: Vec<jugularr.tmdb.Episode>, today: std.time.Date) -> Outcome {
+    let matches = match_up(theirs, listed)
+    let found: Set<u64> = Set.new()
+    let outcome = Outcome { settled: [], unclear: [], strays: [] }
+    for i in 0..listed.len() {
+        let e: view jugularr.tmdb.Episode = listed[i]
+        for t in matches[i] { found.insert(t) }
+        let monitored = false
+        for t in matches[i] { if theirs[t].monitored { monitored = true } }
+        let fate: Fate = if matches[i].is_empty() {
+            if e.airs_on is .Some(d) && d <= today {
+                outcome.unclear.push((e.season, e.number))
+                .Skip
+            } else if given_up(theirs, e.season) { .Skip } else { .Want }
+        } else if one_fate(theirs, matches[i], e) is .Some(fate) { fate } else {
+            outcome.unclear.push((e.season, e.number))
+            .Skip
+        }
+        outcome.settled.push(Settled { season: e.season, number: e.number, fate, monitored })
+    }
+    for t in 0..theirs.len() {
+        if theirs[t].file.is_some() && !found.contains(t) { outcome.strays.push(theirs[t].clone()) }
+    }
+    outcome
+}
+
+/// What Sonarr's episodes that make up one of TMDB's have in common. If they differ, the one with the
+/// same number decides. `None` if there is none.
+priv fn one_fate(theirs: Vec<jugularr.arr.Episode>, matched: Vec<u64>, e: jugularr.tmdb.Episode) -> Option<Fate> {
+    let fate = fate_of(theirs[matched[0]])
+    let same = true
+    for t in matched {
+        if theirs[t].season == e.season && theirs[t].number == e.number { return .Some(fate_of(theirs[t])) }
+        // Which of its files it is makes no difference to having it.
+        same = same && match (fate, fate_of(theirs[t])) { (.Have { .. }, .Have { .. }) => true, (.Want, .Want) => true, (.Skip, .Skip) => true, _ => false }
+    }
+    if same { .Some(fate) } else { .None }
+}
+
+priv fn fate_of(e: jugularr.arr.Episode) -> Fate {
+    if e.file is .Some(file) { .Have { file: file.clone() } } else if e.monitored { .Want } else { .Skip }
+}
+
+/// Whether Sonarr knows a season and looks for nothing in it.
+priv fn given_up(theirs: Vec<jugularr.arr.Episode>, season: u64) -> bool {
+    let known = false
+    for t in theirs {
+        if t.season != season { continue }
+        if t.monitored { return false }
+        known = true
+    }
+    known
+}
+
+/// For each of TMDB's episodes, which of Sonarr's it is. Usually one, but either side may count a
+/// double episode as two.
+priv fn match_up(theirs: Vec<jugularr.arr.Episode>, listed: Vec<jugularr.tmdb.Episode>) -> Vec<Vec<u64>> {
+    let matches: Vec<Vec<u64>> = [[] for _ in listed]
+    let used: Set<u64> = Set.new()
+    let by_number: Map<(u64, u64), u64> = Map.new()
+    for t in 0..theirs.len() { by_number.insert((theirs[t].season, theirs[t].number), t) }
+
+    // A season whose numbers and dates agree, as most do.
+    let differs: Set<u64> = Set.new()
+    for e in listed {
+        if by_number.lookup((e.season, e.number)) is .Some(t) && !near(theirs[t].airs_on, e.airs_on) { differs.insert(e.season) }
+    }
+    for i in 0..listed.len() {
+        if differs.contains(listed[i].season) { continue }
+        if by_number.lookup((listed[i].season, listed[i].number)) is .Some(t) && used.insert(t) { matches[i].push(t) }
+    }
+
+    // In the others, what aired on one day is the same whatever its number.
+    let theirs_on: Map<i64, Vec<u64>> = Map.new()
+    for t in 0..theirs.len() { if !used.contains(t) { file_under(mut theirs_on, day_of(theirs[t].airs_on, theirs[t].season), t) } }
+    let ours_on: Map<i64, Vec<u64>> = Map.new()
+    for i in 0..listed.len() { if matches[i].is_empty() { file_under(mut ours_on, day_of(listed[i].airs_on, listed[i].season), i) } }
+    let shift = best_shift(theirs_on, ours_on)
+    for day in ours_on.keys_view() {
+        let ours = ours_on.lookup(day) ?? []
+        let there = theirs_on.lookup(day + shift) ?? []
+        for k in 0..ours.len() {
+            for j in 0..there.len() {
+                // As many on both sides are taken in order; otherwise each stands for the whole day.
+                if ours.len() != there.len() || j == k { matches[ours[k]].push(there[j]) }
+            }
+        }
+        for t in there { used.insert(t) }
+    }
+
+    // What is left has a date on one side only, or was moved.
+    for i in 0..listed.len() {
+        if !matches[i].is_empty() { continue }
+        if by_number.lookup((listed[i].season, listed[i].number)) is .Some(t) && used.insert(t) { matches[i].push(t) }
+    }
+    matches
+}
+
+/// The same day or nearly, or not known. The two go by different time zones.
+priv fn near(a: Option<std.time.Date>, b: Option<std.time.Date>) -> bool {
+    let .Some(x) = a else { return true }
+    let .Some(y) = b else { return true }
+    let days = std.time.days_from_civil(x) - std.time.days_from_civil(y)
+    -2 <= days && days <= 2
+}
+
+/// Keeps specials apart, which often air on the day of an episode.
+priv const SPECIALS: i64 = 10_000_000
+
+priv fn day_of(date: Option<std.time.Date>, season: u64) -> Option<i64> {
+    let .Some(d) = date else { return .None }
+    .Some(std.time.days_from_civil(d) + if season == 0 { SPECIALS } else { 0 })
+}
+
+priv fn file_under(mut days: Map<i64, Vec<u64>>, day: Option<i64>, index: u64) {
+    let .Some(d) = day else { return }
+    let there = days.lookup(d) ?? []
+    there.push(index)
+    days.insert(d, there)
+}
+
+/// How many days Sonarr's dates are ahead of TMDB's, going by how many then agree.
+priv fn best_shift(theirs: Map<i64, Vec<u64>>, ours: Map<i64, Vec<u64>>) -> i64 {
+    let best: i64 = 0
+    let most: u64 = 0
+    for shift in [0i64, 1, -1] {
+        let agree: u64 = 0
+        for day in ours.keys_view() { if theirs.contains(day + shift) { agree += 1 } }
+        if agree > most { most = agree; best = shift }
+    }
+    best
+}
