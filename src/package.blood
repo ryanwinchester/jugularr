@@ -1,0 +1,19 @@
+Package {
+    name: "jugularr"
+    version: "0.1.0"
+    entry: "jugularr.main"
+    deps: [
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "xml", source: .Blood }
+    ]
+    /// Each layer may use only itself and those above it in this list. `scripts/check` makes sure.
+    batches: [
+        Batch { name: "core", include: ["src/core/*.blood"], exclude: ["src/*_tests.blood"] }
+        Batch { name: "clients", include: ["src/clients/*.blood"], exclude: ["src/*_tests.blood"] }
+        Batch { name: "library", include: ["src/library/*.blood"], exclude: ["src/*_tests.blood"] }
+        Batch { name: "app", include: ["src/app/*.blood"], exclude: ["src/*_tests.blood"] }
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["src/*_tests.blood", "src/fixtures.blood"] }
+    ]
+}

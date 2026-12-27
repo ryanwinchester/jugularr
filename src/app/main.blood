@@ -1,3 +1,4 @@
+/// The `jugularr` program: reads the command and reports how it ended.
 namespace jugularr
 
 priv const USAGE: str = """

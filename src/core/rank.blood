@@ -1,3 +1,4 @@
+/// Judges releases against what is wanted, and puts the best first.
 namespace jugularr.rank
 
 /// One search result from the indexer.

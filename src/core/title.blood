@@ -1,0 +1,18 @@
+/// A movie or show, as every part of the app names it.
+namespace jugularr
+
+/// A movie or show someone asked for.
+@derive(Eq, std.Show)
+pub struct Title {
+    pub kind: Title.Kind,
+    pub tmdb_id: u64,
+    pub imdb_id: Option<str>,
+    pub tvdb_id: Option<u64>,
+    pub name: str,
+    pub aliases: Vec<str>,
+    pub year: Option<u64>,
+    pub language: str,
+}
+
+@derive(Eq, std.Show, Copy)
+pub enum Title.Kind { Movie, Show }

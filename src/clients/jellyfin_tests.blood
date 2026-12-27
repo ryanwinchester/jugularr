@@ -1,0 +1,22 @@
+namespace jugularr.jellyfin
+
+test "its version is read" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/System/Info", 200, r#"{"Version": "12.4.0", "ServerName": "x"}"#)
+        assert jugularr.jellyfin.version(jugularr.fixtures.settings())? == "12.4.0"
+    }
+}
+
+test "news of a file, or a scan if its library is still empty" {
+    // Only the request that should be made gets an answer.
+    for row in [(0u64, "/Library/Refresh"), (3, "/Library/Media/Updated")] {
+        provide { http.Client.Stub(.empty()) } {
+            http.ClientStubCtrl.on_get("/Library/VirtualFolders", 200, r#"[{"Name": "Old", "ItemId": "a1", "Locations": ["/media/mov"]},
+                {"Name": "Movies", "ItemId": "b2", "Locations": ["/more", "/media/movies"]}]"#)
+            http.ClientStubCtrl.on(.Get, .Target { target: "/Items?parentId=b2&recursive=true&limit=1" }, 200, "{\"Items\": [], \"TotalRecordCount\": ${row.0}}")
+            http.ClientStubCtrl.on_post(row.1, 204, "")
+            jugularr.jellyfin.announce(jugularr.fixtures.settings(), "/media/movies/Wings (1927)/Wings (1927).mkv")?
+            assert jugularr.fixtures.shown(try { jugularr.jellyfin.announce(jugularr.fixtures.settings(), "/elsewhere/x.mkv")? }) == "Jellyfin refused: none of its libraries holds /elsewhere/x.mkv"
+        }
+    }
+}

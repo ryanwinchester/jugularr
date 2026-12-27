@@ -1,7 +1,7 @@
 namespace jugularr.library
 
-priv fn movie(name: str) -> jugularr.store.Title {
-    jugularr.store.Title {
+priv fn movie(name: str) -> jugularr.Title {
+    jugularr.Title {
         kind: .Movie, tmdb_id: 7, imdb_id: .None, tvdb_id: .None, name: name.clone(), aliases: [], year: .Some(1927), language: "en",
     }
 }
@@ -38,7 +38,7 @@ test "the largest video wins, and links don't count" {
 
 test "an unmounted library is an error, and a taken name is stepped around" {
     provide { std.sys.MemFs } {
-        let s = jugularr.settings.sample()
+        let s = jugularr.fixtures.settings()
         assert (try { let _ = movie_path(s, movie("Wings"), "/d/x.MKV")?; "" } catch { e => "$e" }) == "the library folder /media/movies doesn't exist"
         std.sys.Fs.make_dir_all("/media/movies")?
         let first = movie_path(s, movie("Wings"), "/d/x.MKV")?

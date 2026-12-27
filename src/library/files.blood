@@ -1,3 +1,4 @@
+/// The library on disk: finding the video in a download, naming it, and moving it in.
 namespace jugularr.library
 
 /// Why a finished download can't be brought into the library.
@@ -53,7 +54,7 @@ pub fn find_video(path: str) -> str needs { std.sys.Fs } fails { Error } {
 
 /// A free path in the library for a movie: `Wings (1927) [tmdbid-28966]/Wings (1927) [tmdbid-28966].mkv`.
 /// If that is taken, ` - 2` and so on follow, which Jellyfin shows as versions of one movie.
-pub fn movie_path(s: jugularr.settings.Settings, t: jugularr.store.Title, video: str) -> str needs { std.sys.Fs } fails { Error } {
+pub fn movie_path(s: jugularr.settings.Settings, t: jugularr.Title, video: str) -> str needs { std.sys.Fs } fails { Error } {
     if !(std.sys.Fs.exists(s.movies_dir) ?? false) { fail .NoLibrary { path: s.movies_dir.clone() } }
     let name = "${label(t)} [tmdbid-${t.tmdb_id}]"
     let dot = std.text.rfind(video, ".") ?? video.len()
@@ -102,7 +103,7 @@ priv fn copy_video(video: str, target: str) needs { std.sys.Fs } fails { std.sys
 }
 
 /// `Wings (1927)`, safe as a file name anywhere.
-pub fn label(t: jugularr.store.Title) -> str {
+pub fn label(t: jugularr.Title) -> str {
     let name = file_name(t.name)
     if t.year is .Some(y) { "$name ($y)" } else { name }
 }

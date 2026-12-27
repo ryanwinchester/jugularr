@@ -1,0 +1,42 @@
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo/wordmark-dark.svg">
+    <img alt="jugularr" src="docs/logo/wordmark-light.svg" width="400">
+  </picture>
+
+One app in place of Seerr, Sonarr, Radarr and Prowlarr, written in [Blood](https://github.com/anomalyco/blood).
+
+</div>
+
+> [!WARNING]
+> Early and unfinished. Movies work from the command line; TV shows and the web page don't exist yet. See the [plan](docs/plan.md).
+
+Request a movie, and jugularr finds a release on NZBGeek, has SABnzbd download it, and files it where Jellyfin finds it.
+
+## Set up
+
+You need [Blood](https://github.com/anomalyco/blood) 0.0.25, SABnzbd, Jellyfin, a TMDB token and an NZBGeek key.
+
+1. In SABnzbd, add a category called `jugularr`. If you reach SABnzbd by a host name, add that name to `host_whitelist` under Config > Special.
+2. Copy `.env.example` to `.env` and fill it in.
+3. Build it, and let it try everything it depends on:
+
+```sh
+blood build jugularr.main -o jugularr
+./jugularr check
+```
+
+## Use
+
+```sh
+./jugularr search wings          # find a title and its id
+./jugularr request movie 28966   # add it
+./jugularr run                   # search, download and import until stopped
+./jugularr status                # see how each request is doing
+```
+
+There are no user accounts, so keep it on a private network.
+
+## Work on it
+
+`./scripts/check` runs every check. [ARCHITECTURE.md](ARCHITECTURE.md) explains the code, and [AGENTS.md](AGENTS.md) has the rules.

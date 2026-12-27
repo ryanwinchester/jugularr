@@ -1,3 +1,4 @@
+/// What each command does.
 namespace jugularr.commands
 
 /// Why a command ended early, ready to print.
@@ -20,7 +21,7 @@ pub fn search(s: jugularr.settings.Settings, words: str) needs { http.Client, st
 /// Adds a movie to look for. `run` does the rest.
 pub fn request_movie(mut db: bsqlite.Database, s: jugularr.settings.Settings, id: u64, today: std.time.Date) needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { Stopped } {
     let m = unwrap(try { jugularr.tmdb.movie(s, id)? })?
-    let title = jugularr.store.Title {
+    let title = jugularr.Title {
         kind: .Movie, tmdb_id: m.id, imdb_id: m.imdb_id.clone(), tvdb_id: .None, name: m.title.clone(),
         aliases: m.aliases.clone(), year: m.year, language: m.language.clone(),
     }

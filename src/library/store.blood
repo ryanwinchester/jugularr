@@ -1,17 +1,5 @@
+/// The database: titles, their items, and downloads.
 namespace jugularr.store
-
-/// A movie or show someone asked for.
-@derive(Eq, std.Show)
-pub struct Title {
-    pub kind: jugularr.tmdb.Kind,
-    pub tmdb_id: u64,
-    pub imdb_id: Option<str>,
-    pub tvdb_id: Option<u64>,
-    pub name: str,
-    pub aliases: Vec<str>,
-    pub year: Option<u64>,
-    pub language: str,
-}
 
 /// One file's worth of a title: the movie, or one episode.
 @derive(Eq, std.Show)
@@ -125,7 +113,7 @@ pub fn prepare(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Er
 }
 
 /// Saves a title, or updates the one with the same TMDB id, and returns its id.
-pub fn save_title(mut db: bsqlite.Database, t: Title) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+pub fn save_title(mut db: bsqlite.Database, t: jugularr.Title) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
     let saved = db.returning_params("""
         INSERT INTO title (kind, tmdb_id, imdb_id, tvdb_id, name, aliases, year, language)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -141,12 +129,12 @@ pub fn save_title(mut db: bsqlite.Database, t: Title) -> i64 needs { std.sys.Fs 
     int(saved, 0, 0)?
 }
 
-pub fn title(mut db: bsqlite.Database, id: i64) -> Option<Title> needs { std.sys.Fs } fails { bsqlite.Error } {
+pub fn title(mut db: bsqlite.Database, id: i64) -> Option<jugularr.Title> needs { std.sys.Fs } fails { bsqlite.Error } {
     let rows = db.query_params("""
         SELECT kind, tmdb_id, imdb_id, tvdb_id, name, aliases, year, language FROM title WHERE id = ?
     """, [bsqlite.OwnedVal.Int(id)])?
     if rows.is_empty() { return .None }
-    .Some(Title {
+    .Some(jugularr.Title {
         kind: if text(rows, 0, 0)? == "movie" { .Movie } else { .Show },
         tmdb_id: count(rows, 0, 1)?,
         imdb_id: maybe_text(rows, 0, 2),
@@ -278,7 +266,7 @@ pub fn set_moving(mut db: bsqlite.Database, download_id: i64, item_id: i64, sour
 
 /// One line of the overview: a title, how its items are doing, and why its last download failed.
 pub struct Progress {
-    pub title: Title,
+    pub title: jugularr.Title,
     pub state: str,
     pub items: u64,
     pub last_failure: Option<str>,

@@ -1,3 +1,4 @@
+/// NZBGeek: finding releases, through its Newznab API.
 namespace jugularr.nzbgeek
 
 pub const SERVICE: str = "NZBGeek"

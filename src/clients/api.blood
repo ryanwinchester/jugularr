@@ -1,3 +1,4 @@
+/// What the clients share: sending requests, and errors that never hold a key.
 namespace jugularr.api
 
 /// Why a call to another service failed. `service` is its name for people: `SABnzbd`.

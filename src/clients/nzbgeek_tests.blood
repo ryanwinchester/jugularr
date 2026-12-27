@@ -1,0 +1,48 @@
+namespace jugularr.nzbgeek
+
+priv const FEED: str = """
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/"><channel>
+<title>NZBgeek</title><newznab:response offset="0" total="3"/>
+<item><title>Wings.1927.1080p.BluRay.x264-GRP</title><guid isPermaLink="true">https://nzbgeek.info/geekseek.php?guid=0123abcdef</guid>
+<link>https://api.nzbgeek.info/api?t=get&amp;id=0123abcdef&amp;apikey=geek-secret</link>
+<enclosure url="https://api.nzbgeek.info/api?t=get&amp;id=0123abcdef&amp;apikey=geek-secret" length="8000000000" type="application/x-nzb"/>
+<newznab:attr name="size" value="8000000000"/><newznab:attr name="grabs" value="42"/><newznab:attr name="password" value="0"/></item>
+<item><title><![CDATA[Love & Monsters 2020 1080p WEB-DL]]></title><guid>ffff-0001</guid><newznab:attr name="password" value="1"/><newznab:attr name="size" value="junk"/></item>
+<item><title>No id</title><guid>https://example.com/?id=</guid></item>
+</channel></rss>
+"""
+
+test "a feed becomes candidates" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on(.Get, .Target { target: "/api?t=movie&imdbid=0018578&limit=100&apikey=geek-secret" }, 200, FEED.trim())
+        assert jugularr.nzbgeek.movie(jugularr.fixtures.settings(), "tt0018578")? == [
+            jugularr.rank.Candidate { guid: "0123abcdef", name: "Wings.1927.1080p.BluRay.x264-GRP", size_bytes: 8_000_000_000, grabs: 42, passworded: false }
+            jugularr.rank.Candidate { guid: "ffff-0001", name: "Love & Monsters 2020 1080p WEB-DL", size_bytes: 0, grabs: 0, passworded: true }
+        ]
+    }
+}
+
+test "refusals come as HTTP 200" {
+    for row in [
+        (r#"<error code="101" description="Invalid API Key"/>"#, "NZBGeek refused the key")
+        (r#"<?xml version="1.0"?><error code="500" description="Request limit reached"/>"#, "NZBGeek says too many requests")
+        (r#"<error code="201" description="Incorrect parameter"/>"#, "NZBGeek refused: 201 Incorrect parameter")
+        ("<html><body>Down for maintenance</body></html>", "NZBGeek sent an answer we can't read: not a feed")
+        ("<rss><channel><item><title>cut o", "NZBGeek sent an answer we can't read: it was cut short")
+        ("<rss><channel><item a=></item></channel></rss>", "NZBGeek sent an answer we can't read: broken XML")
+        ("", "NZBGeek sent an answer we can't read: not a feed")
+    ] {
+        provide { http.Client.Stub(.empty()) } {
+            http.ClientStubCtrl.on(.Get, .Any, 200, row.0)
+            assert jugularr.fixtures.shown(try { let _ = jugularr.nzbgeek.episode(jugularr.fixtures.settings(), 77424, 2, 3)? }) == row.1
+        }
+    }
+}
+
+test "an empty feed is no error" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on(.Get, .Target { target: "/api?t=tvsearch&tvdbid=77424&season=2&limit=100&apikey=geek-secret" }, 200, "<rss><channel><title>x</title></channel></rss>")
+        assert jugularr.nzbgeek.season(jugularr.fixtures.settings(), 77424, 2)?.is_empty()
+    }
+}

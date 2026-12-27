@@ -1,14 +1,14 @@
 namespace jugularr.store
 
-priv fn wings() -> Title {
-    Title {
+priv fn wings() -> jugularr.Title {
+    jugularr.Title {
         kind: .Movie, tmdb_id: 28966, imdb_id: .Some("tt0018578"), tvdb_id: .None, name: "Wings",
         aliases: ["Wings: Part One", "Quote \" and 'quote'"], year: .Some(1927), language: "en",
     }
 }
 
-priv fn camera() -> Title {
-    Title {
+priv fn camera() -> jugularr.Title {
+    jugularr.Title {
         kind: .Show, tmdb_id: 5908, imdb_id: .None, tvdb_id: .Some(77424), name: "Man with a Camera",
         aliases: [], year: .None, language: "en",
     }
@@ -40,7 +40,7 @@ test "titles come back as they were saved, and saving again updates" {
         assert title(mut db, id)? == .Some(wings())
         let show = save_title(mut db, camera())?
         assert title(mut db, show)? == .Some(camera())
-        assert save_title(mut db, Title { name: "Wings: Part One", ..wings() })? == id
+        assert save_title(mut db, jugularr.Title { name: "Wings: Part One", ..wings() })? == id
         assert title(mut db, id)?.map({ move t => t.name.clone() }) == .Some("Wings: Part One")
         assert title(mut db, 99)? == .None
     }
@@ -141,7 +141,7 @@ priv fn save_to(path: str) -> i64 needs { std.sys.Fs, std.sys.Random } fails { b
 }
 
 /// Reads a title back, then marks the database as made by a much newer build.
-priv fn read_and_age(path: str, id: i64) -> Option<Title> needs { std.sys.Fs, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
+priv fn read_and_age(path: str, id: i64) -> Option<jugularr.Title> needs { std.sys.Fs, std.sys.Random } fails { bsqlite.Error, std.os.Errno } {
     let db = open(path)?
     defer bsqlite.Database.close(move db)
     let found = title(mut db, id)?

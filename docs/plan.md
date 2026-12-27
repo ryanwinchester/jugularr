@@ -2,6 +2,8 @@
 
 One app that replaces Seerr, Sonarr, Radarr and Prowlarr. You search for a movie or show and request it; the app finds a release on NZBGeek, has SABnzbd download it, and files it where Jellyfin will find it. SABnzbd and Jellyfin stay.
 
+How the app is built and works is in [ARCHITECTURE.md](../ARCHITECTURE.md).
+
 ## Status
 
 | Step | Done when | State |
@@ -21,65 +23,10 @@ For one household on a private network, with no user accounts. It runs in Docker
 
 Not in the first version: anime numbering, daily shows, torrents, more than one indexer, automatic quality upgrades.
 
-## How it works
+## Still to design in
 
-Movies and episodes are both *items* and share one pipeline:
-
-```
-waiting for release → wanted → grabbed → downloading → importing → in library
-```
-
-1. **Request.** Search TMDB and pick a movie, or a show and its seasons.
-2. **Search.** Check NZBGeek's newest posts regularly, and search for older items with growing delays, to save API calls. Movies are searched by `imdbid`, episodes by `tvdbid`, `season` and `ep`.
-3. **Choose.** Parse the release names, refuse bad matches, and rank the rest.
-4. **Download.** Send the best release to SABnzbd. If it fails, never try that release again and take the next one.
-5. **Import.** Move the file to its place in the library, then tell Jellyfin.
-
-A season pack is one download that covers many items. Any episodes missing from it go back to *wanted*.
-
-### Choosing a release
-
-`release.blood` turns a name into facts and `rank.blood` judges them against the request.
-
-- 1080p first, then 720p. 4K is never grabbed automatically.
-- Refused: wrong title, year or episode; cinema copies; disc images; 3D; burned-in subtitles; password-protected archives; Dolby Vision with no HDR10 fallback; sizes that don't suit the running time.
-- A dub is refused unless the original audio is there too, and even then it ranks below a plain release of the same resolution.
-- A movie release must name its year, because remakes share titles.
-
-Refused releases keep their reason, so they can still be picked by hand.
-
-### Library layout
-
-```
-Movies/Wings (1927) [tmdbid-28966]/Wings (1927) [tmdbid-28966].mkv
-Shows/Man with a Camera (1958) [tmdbid-5908]/Season 02/Man with a Camera (1958) S02E03.mkv
-```
-
-## Rules the code keeps
-
-- **A restart is always safe.** A download is saved before it is sent, then matched against SABnzbd's queue and history at startup. This matters more than usual here, because a Blood runtime trap ends the whole process.
-- **An import never overwrites or loses a file.** Rename when source and library share a filesystem; otherwise copy under a hidden name, sync to disk, give it its real name, then delete the source. The source and target are saved first, so a restart knows how far it got. If the target is taken, the file is filed beside it as ` - 2`.
-- **Keys never reach logs or the database.** NZBGeek and SABnzbd take their key in the URL, and `http.ClientError` carries the URL, so client errors are translated before they leave the client. NZB links contain the key too, so only the release's id is stored.
-- **An HTTP 200 can be an error.** NZBGeek reports errors that way, so clients check the body.
-- **Text from outside is hostile.** Release names, API replies and file names go through operations that fail rather than trap.
-- **The server and the worker live and die together**, under `std.tasks` `all { }`.
-
-## External services
-
-| Service | Used for | Key travels in |
-|---|---|---|
-| TMDB | Search, titles and aliases, years, release and air dates, IMDb and TVDB ids | `Authorization` header |
-| NZBGeek | Finding releases | URL |
-| SABnzbd | Downloading; `storage` in its history is the finished path | URL |
-| Jellyfin | `POST /Library/Media/Updated` after an import, or `/Library/Refresh` if that library is still empty | `Authorization` header |
-
-Two SABnzbd settings matter. It needs a `jugularr` category, because it files jobs under the default one without a word when a category is missing. And it answers 403 to host names it doesn't know, so `http://sabnzbd:8080` has to be added to `host_whitelist` under Config > Special.
-
-SABnzbd reports paths as it sees them. When it runs in a container those differ from ours, so the config maps one folder to the other.
-
-Jellyfin answers 204 to news about a folder it doesn't know, and does nothing. It doesn't know the folder of a library that is still empty, hence the full scan for the first film. If it sees the library under other paths, `JELLYFIN_MOVIES_DIR` and `JELLYFIN_SHOWS_DIR` give them. News takes it about a minute to act on.
-
-Keys live in a git-ignored `.env`; `.env.example` lists them.
+- NZBGeek's newest posts are checked regularly, so that new episodes don't wait for their own search (step 4).
+- The web server and the worker live and die together, under `std.tasks` `all { }` (step 5).
 
 ## Risks
 

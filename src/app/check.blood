@@ -1,3 +1,4 @@
+/// The `check` command.
 namespace jugularr.check
 
 /// Tries everything the app depends on, printing a line for each. Returns whether all of it works.

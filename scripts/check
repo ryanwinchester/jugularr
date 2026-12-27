@@ -1,0 +1,33 @@
+#!/bin/sh
+# The one gate: type-check, layer order, lint, tests. All four have to pass before work is done.
+set -eu
+cd "$(dirname "$0")/.."
+
+echo "== check"
+blood check
+
+# `blood check` accepts an upward dependency, so the order is checked here.
+echo "== layers"
+layers="core clients library app"
+blood map src --deps --limit 100000 | awk -v layers="$layers" '
+    BEGIN { n = split(layers, names, " "); for (i = 1; i <= n; i++) rank["src/" names[i]] = i }
+    # Files directly in src/ are fixtures, which only tests use.
+    /^src\/[^ ]* -> src\/[^ ]* / {
+        edges++
+        if (!($1 in rank) || !($3 in rank)) { print "in no layer: " $0; bad++ }
+        else if (rank[$1] < rank[$3]) { print "points upward: " $0; bad++ }
+    }
+    END {
+        if (!edges) { print "found no dependencies to check"; exit 1 }
+        if (bad) exit 1
+        print "ok: " layers
+    }'
+
+# Exports that nothing calls yet are allowed: a client is often finished before what uses it.
+echo "== lint"
+findings=$(blood lint 2>&1 | grep -E 'lint\[|error' | grep -v 'lint\[unwired_export\]' || true)
+if [ -n "$findings" ]; then echo "$findings"; exit 1; fi
+echo "ok: lint"
+
+echo "== test"
+blood test

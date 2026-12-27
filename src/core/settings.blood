@@ -1,3 +1,4 @@
+/// Settings from `.env` and the environment, and how folders are named by each program.
 namespace jugularr.settings
 
 @derive(config.Config)

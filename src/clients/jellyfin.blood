@@ -1,3 +1,4 @@
+/// Jellyfin: telling it about new files.
 namespace jugularr.jellyfin
 
 pub const SERVICE: str = "Jellyfin"

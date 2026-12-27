@@ -1,3 +1,4 @@
+/// Takes wanted items through search, download and import.
 namespace jugularr.pipeline
 
 // Every step here may be the last before the process dies. What matters is saved before it is acted
@@ -85,14 +86,14 @@ pub fn search(mut db: bsqlite.Database, s: jugularr.settings.Settings, profile: 
     now
 }
 
-priv fn find_movie(s: jugularr.settings.Settings, t: jugularr.store.Title) -> Vec<jugularr.rank.Candidate> needs { http.Client } fails { jugularr.api.Error } {
+priv fn find_movie(s: jugularr.settings.Settings, t: jugularr.Title) -> Vec<jugularr.rank.Candidate> needs { http.Client } fails { jugularr.api.Error } {
     if t.imdb_id is .Some(id) { return jugularr.nzbgeek.movie(s, id)? }
     let words = t.name.clone()
     if t.year is .Some(y) { words.push(" $y") }
     jugularr.nzbgeek.named(s, words)?
 }
 
-priv fn names(t: jugularr.store.Title) -> Vec<str> {
+priv fn names(t: jugularr.Title) -> Vec<str> {
     let all: Vec<str> = [t.name.clone()]
     for alias in t.aliases { all.push(alias.clone()) }
     all

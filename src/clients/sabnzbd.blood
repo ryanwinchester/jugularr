@@ -1,3 +1,4 @@
+/// SABnzbd: handing over downloads and seeing how they do.
 namespace jugularr.sabnzbd
 
 pub const SERVICE: str = "SABnzbd"
@@ -102,7 +103,8 @@ priv fn get<T: std.Json>(url: str) -> T needs { http.Client } fails { jugularr.a
     }
     jugularr.api.check_status(SERVICE, reply)?
     // Some refusals come as HTTP 200 with only a status and an error.
-    let refused = try { std.json.decode_bytes<Refusal>(reply.bytes())? } catch { _ => Refusal { error: .None } }
+    // What isn't such an object is for `read_json` to judge.
+    let refused = try { std.json.decode_bytes<Refusal>(reply.bytes())? } catch { std.json.Bad { .. } => Refusal { error: .None } }
     if refused.error is .Some(detail) { fail .Refused { service: SERVICE.clone(), detail: before_url(detail) } }
     jugularr.api.read_json<T>(SERVICE, reply.bytes())?
 }

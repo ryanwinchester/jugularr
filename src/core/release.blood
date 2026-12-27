@@ -1,3 +1,4 @@
+/// Turns a release name into facts: title, year, episode, resolution, source, languages.
 namespace jugularr.release
 
 /// What a release name says about the file behind it. Names come from strangers, so parsing never

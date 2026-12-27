@@ -11,17 +11,6 @@ MOVIES_DIR=/media/movies
 SHOWS_DIR=/media/shows
 """
 
-/// Settings for other tests, with keys that are easy to spot where they shouldn't be.
-pub fn sample() -> Settings {
-    Settings {
-        tmdb_token: std.Redacted.new("tmdb-secret"), nzbgeek_key: std.Redacted.new("geek-secret"),
-        sabnzbd_url: "http://sab:8080", sabnzbd_key: std.Redacted.new("sab-secret"),
-        jellyfin_url: "https://jellyfin.local", jellyfin_key: std.Redacted.new("jelly-secret"),
-        database: "jugularr.db", movies_dir: "/media/movies", shows_dir: "/media/shows",
-        jellyfin_movies_dir: .None, jellyfin_shows_dir: .None, sabnzbd_downloads_dir: .None, downloads_dir: .None,
-    }
-}
-
 priv fn problems(extra: str) -> Vec<str> {
     try { let _ = decode(config.Loader.new().with_dotenv_str(FULL, "a").with_dotenv_str(extra, "b"))?; [] } catch {
         Error { problems } => problems
@@ -54,7 +43,7 @@ test "a missing file leaves the environment to supply everything" {
 }
 
 test "SABnzbd's paths become ours" {
-    let s = sample()
+    let s = jugularr.fixtures.settings()
     assert s.local_path("/downloads/Wings") == "/downloads/Wings"
     s.sabnzbd_downloads_dir = .Some("/downloads/")
     s.downloads_dir = .Some("/data/usenet")
@@ -64,7 +53,7 @@ test "SABnzbd's paths become ours" {
 }
 
 test "our library paths become Jellyfin's" {
-    let s = sample()
+    let s = jugularr.fixtures.settings()
     assert s.jellyfin_path("/media/movies/Wings/Wings.mkv") == "/media/movies/Wings/Wings.mkv"
     s.jellyfin_movies_dir = .Some("/films/")
     assert s.jellyfin_path("/media/movies/Wings/Wings.mkv") == "/films/Wings/Wings.mkv"

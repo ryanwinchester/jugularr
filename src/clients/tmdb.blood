@@ -1,14 +1,12 @@
+/// TMDB: titles, episodes and dates.
 namespace jugularr.tmdb
 
 pub const SERVICE: str = "TMDB"
 priv const BASE: str = "https://api.themoviedb.org/3"
 
-@derive(Eq, std.Show, Copy)
-pub enum Kind { Movie, Show }
-
 @derive(Eq, std.Show)
 pub struct Hit {
-    pub kind: Kind,
+    pub kind: jugularr.Title.Kind,
     pub id: u64,
     pub title: str,
     pub year: Option<u64>,
@@ -61,7 +59,7 @@ pub fn search(s: jugularr.settings.Settings, query: str) -> Vec<Hit> needs { htt
     let page: SearchPage = get(s, url)?
     let hits: Vec<Hit> = []
     for r in page.results {
-        let kind = match r.media_type { "movie" => Kind.Movie, "tv" => Kind.Show, _ => continue }
+        let kind: jugularr.Title.Kind = match r.media_type { "movie" => .Movie, "tv" => .Show, _ => continue }
         let title = (r.title ?? r.name ?? continue).clone()
         hits.push(Hit {
             kind, id: r.id, title,
