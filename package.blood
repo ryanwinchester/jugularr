@@ -1,0 +1,5 @@
+Package {
+    name: "iseeblood"
+    version: "0.1.0"
+    entry: "iseeblood.main"
+}
