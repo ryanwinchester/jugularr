@@ -1,0 +1,92 @@
+# Checks, builds and packs jugularr on every push. A tag such as v0.1.0 also publishes the result.
+name: build
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # A release that is being published is left to finish.
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.machine }}
+    # The oldest system the Linux programs run on is the one they are built on.
+    container: ${{ matrix.container }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux-x86_64, machine: ubuntu-24.04, container: "ubuntu:22.04" }
+          - { platform: linux-arm64, machine: ubuntu-24.04-arm, container: "ubuntu:22.04" }
+          - { platform: macos-arm64, machine: macos-15 }
+    steps:
+      - name: Install what Blood needs
+        if: runner.os == 'Linux'
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get -qq update
+          apt-get -qq install -y --no-install-recommends ca-certificates curl git
+          # Blood needs Clang 16, and Ubuntu 22.04 stops at 15.
+          curl -fsSL --retry 3 https://apt.llvm.org/llvm-snapshot.gpg.key -o /usr/share/keyrings/llvm.asc
+          echo "deb [signed-by=/usr/share/keyrings/llvm.asc] https://apt.llvm.org/jammy/ llvm-toolchain-jammy-18 main" > /etc/apt/sources.list.d/llvm.list
+          apt-get -qq update
+          apt-get -qq install -y --no-install-recommends clang-18 lld-18
+          echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Blood
+        run: |
+          ./scripts/install-blood "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - name: Fetch packages
+        run: blood pkg fetch
+      - name: Check
+        run: ./scripts/check
+      - name: Package
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then ./scripts/package "${GITHUB_REF_NAME#v}"; else ./scripts/package; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd dist
+          for platform in linux-x86_64 linux-arm64 macos-arm64; do
+            test -f "jugularr-${GITHUB_REF_NAME#v}-$platform.tar.gz"
+          done
+          sha256sum jugularr-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "jugularr ${GITHUB_REF_NAME#v}" --generate-notes ./*

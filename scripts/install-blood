@@ -1,0 +1,20 @@
+#!/bin/sh
+# Downloads the Blood that workspace.blood asks for into the folder given, and checks it.
+# For GitHub's build machines; see the README for installing it on your own.
+set -eu
+to=$1
+version=$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' "$(dirname "$0")/../workspace.blood")
+case "$(uname -s) $(uname -m)" in
+    "Darwin arm64") archive=blood-$version-macos-arm64.tar.gz ;;
+    "Linux x86_64") archive=blood-$version-linux-x86_64.tar.gz ;;
+    "Linux aarch64") archive=blood-$version-linux-arm64.tar.gz ;;
+    *) echo "no Blood for $(uname -sm)" >&2; exit 1 ;;
+esac
+from=https://github.com/anomalyco/blood/releases/download/v$version
+mkdir -p "$to"
+cd "$to"
+curl -fsSL --retry 3 -O "$from/$archive" -O "$from/SHA256SUMS.txt"
+grep "  $archive\$" SHA256SUMS.txt > this.sha256
+if command -v sha256sum >/dev/null; then sha256sum -c this.sha256; else shasum -a 256 -c this.sha256; fi
+tar -xzf "$archive"
+rm "$archive" SHA256SUMS.txt this.sha256

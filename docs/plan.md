@@ -14,7 +14,7 @@ How the app is built and works is in [ARCHITECTURE.md](../ARCHITECTURE.md).
 | 4. TV | Single episodes, season packs and newly aired episodes work | Done with the same stand-ins; not yet with the real ones |
 | 5. Web UI | You can search, request, see status, retry and pick a release by hand | Done with the same stand-ins |
 | 6. Migration | The Sonarr and Radarr libraries are imported and nothing downloads twice | Done with real Radarr and Sonarr and a stand-in TMDB; not yet with your libraries |
-| 7. Releases | A version tag makes GitHub build, test and publish programs for each platform | |
+| 7. Releases | A version tag makes GitHub build, test and publish programs for each platform | Builds and tests on every push; nothing published yet |
 
 The app uses its own SABnzbd category, so it can run beside the current stack until step 6.
 
@@ -36,20 +36,15 @@ Put off on 2026-12-27; development goes on with stand-ins. Until these are done,
 
 ## Step 7: releases built by GitHub
 
-GitHub Actions builds each program on a machine of its own kind, because cross-building fails at the link step (see Risks).
+`.github/workflows/build.yml` checks, builds and packs the program for Linux x86-64, Linux arm64 and macOS arm64 on every push. Each is tried before it is packed: it has to give its version, reach TMDB over HTTPS and serve its web page. A tag such as `v0.1.0` also publishes them with a `SHA256SUMS.txt`.
 
-- [ ] Every push runs `./scripts/check` on Linux and macOS.
-- [ ] A tag such as `v0.1.0` builds for:
-  - Linux x86-64
-  - Linux arm64
-  - macOS arm64
-  - Windows x86-64, if it works. Blood's support for it is experimental and jugularr has never been tried there. The other platforms don't wait for it.
-- [ ] Each program passes the tests and answers on its web page before it is published.
-- [ ] The release holds one archive per platform, with `.env.example` and the README, and a `SHA256SUMS.txt`.
-- [ ] The Linux programs are built on the oldest Ubuntu that GitHub offers, so they run on older systems too.
-- [ ] The README says how to install one.
+- [ ] Publish the first release. Until a tag is pushed, that last step hasn't run.
+- [ ] Decide on a license. The repository is public and has none, so nobody else may use the code or the programs.
+- [ ] Decide whether to publish a container image too, since jugularr is meant to run in Docker.
 
-To decide first: a license, since the repository is public and has none; and whether to publish a container image as well, since jugularr is meant to run in Docker. macOS warns about programs that aren't signed, which needs a paid Apple account to avoid.
+**No Windows.** Blood's support for it is experimental. Of our 98 tests 3 failed there on 2026-12-27: moving a file into the library, paths with backslashes, and one database connection not seeing what another had written. The last could lose track of downloads.
+
+The Linux programs are built on Ubuntu 22.04, so that they run on glibc 2.34 and newer, and for any processor of their kind. Blood's default needs AVX2 or Armv8.2, which many small servers and the Raspberry Pi 4 lack.
 
 ## Scope
 
@@ -62,7 +57,7 @@ Not in the first version: anime numbering, daily shows, torrents, more than one 
 - **Blood's TLS is unaudited**, and the TMDB and NZBGeek keys pass through it. Accepted for home use. All requests go through the `http.Client` service, so the transport can be swapped.
 - **Episode numbering.** TMDB sometimes numbers episodes differently from release names, which follow TVDB or the original broadcast. A release picked by hand for an episode is filed as that episode, whatever its name says.
 - **Size limits are estimates.** A two-hour 1080p movie must be roughly 0.7–19 GB. Tune them against real results.
-- **Linux builds** have to happen inside a Linux container, because cross-building from macOS fails at the link step. Tried on arm64 with Ubuntu 24.04: the tests pass, and the program needs only glibc and `ca-certificates` to run.
+- **Linux builds** have to happen on Linux, because cross-building from macOS fails at the link step. GitHub does it on every push. The program needs only glibc and `ca-certificates` to run.
 
 ## Known gaps
 

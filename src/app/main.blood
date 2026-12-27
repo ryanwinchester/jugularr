@@ -9,8 +9,12 @@ usage: jugularr check                        try every service and folder in .en
        jugularr migrate [--yes]              show what Radarr and Sonarr hold, or take it over
        jugularr status                       show how every request is doing
        jugularr run                          do it all, with a web page, until stopped
+       jugularr version                      show which version this is
 
 """
+
+/// The same as in `package.blood`; `scripts/package` makes sure.
+priv const VERSION: str = "0.1.0"
 
 pub fn main() -> u8 {
     // The addresses all come from our own code or .env, and SABnzbd and Jellyfin are usually on the
@@ -36,7 +40,7 @@ priv fn act(args: Vec<str>) -> u8 needs { http.Client, std.sys.Clock, std.sys.En
         for i in 2..args.len() { numbers.push(std.num.parse_u64(args[i]) ?? { numbers.clear(); break }) }
     }
     let good = match command {
-        "check" | "status" | "run" => args.len() == 1
+        "check" | "status" | "run" | "version" => args.len() == 1
         "search" => args.len() > 1
         "migrate" => args.len() == 1 || args.len() == 2 && args[1] == "--yes"
         "request" => !numbers.is_empty() && (args[1] == "show" || args[1] == "movie" && numbers.len() == 1)
@@ -45,6 +49,10 @@ priv fn act(args: Vec<str>) -> u8 needs { http.Client, std.sys.Clock, std.sys.En
     if !good {
         std.sys.Stdio.eprintln(USAGE.trim())
         return 2
+    }
+    if command == "version" {
+        jugularr.commands.print("jugularr $VERSION")?
+        return 0
     }
     let s = jugularr.settings.load(".env")?
     if command == "check" { return if jugularr.commands.unwrap(try { jugularr.check.run(s)? })? { 0 } else { 1 } }

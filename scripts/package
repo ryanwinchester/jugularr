@@ -1,0 +1,50 @@
+#!/bin/sh
+# Builds the program for this machine's platform, sees that it works, and packs it into dist/.
+# With a version, such as 0.1.0, it fails unless that is the version being built.
+set -eu
+cd "$(dirname "$0")/.."
+version=$(sed -n 's/^ *version: "\(.*\)"$/\1/p' src/package.blood)
+if [ "${1:-$version}" != "$version" ]; then echo "src/package.blood says $version, not $1" >&2; exit 1; fi
+
+case "$(uname -s) $(uname -m)" in
+    "Darwin arm64") platform=macos-arm64 ;;
+    "Linux x86_64") platform=linux-x86_64 ;;
+    "Linux aarch64") platform=linux-arm64 ;;
+    *) echo "no release for $(uname -sm)" >&2; exit 1 ;;
+esac
+# Otherwise it needs AVX2, or Armv8.2, which small servers often lack.
+if [ "$platform" != macos-arm64 ]; then export BLOOD_CPU=generic; fi
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+name=jugularr-$version-$platform
+rm -rf dist
+mkdir -p "dist/$name"
+blood build jugularr.main -o "dist/$name/jugularr"
+cp README.md .env.example "dist/$name/"
+
+echo "== try it"
+program=$PWD/dist/$name/jugularr
+(
+    cd "$work"
+    mkdir movies shows
+    export TMDB_TOKEN=none NZBGEEK_KEY=none SABNZBD_URL=http://127.0.0.1:1 SABNZBD_KEY=none
+    export JELLYFIN_URL=http://127.0.0.1:1 JELLYFIN_KEY=none MOVIES_DIR=movies SHOWS_DIR=shows PORT=17970
+    said=$("$program" version)
+    if [ "$said" != "jugularr $version" ]; then echo "it says it is $said" >&2; exit 1; fi
+    # A refusal means that HTTPS works, certificates included.
+    said=$("$program" search wings 2>&1) || true
+    if [ "$said" != "TMDB refused the key" ]; then echo "asked TMDB, got: $said" >&2; exit 1; fi
+    "$program" run &
+    running=$!
+    trap 'kill $running 2>/dev/null || true' EXIT
+    curl -fsS --retry 10 --retry-delay 1 --retry-connrefused -o page.html http://127.0.0.1:17970/
+    grep -q "Nothing here yet" page.html
+)
+echo "ok: $name works"
+
+cd dist
+tar -czf "$name.tar.gz" "$name"
+rm -rf "$name"
+ls -l

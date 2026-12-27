@@ -15,16 +15,19 @@ Request a movie or show, and jugularr finds a release on NZBGeek, has SABnzbd do
 
 ## Set up
 
-You need [Blood](https://github.com/anomalyco/blood) 0.0.25, SABnzbd, Jellyfin, a TMDB token and an NZBGeek key.
+You need SABnzbd, Jellyfin, a TMDB token and an NZBGeek key.
 
 1. In SABnzbd, add a category called `jugularr`. If you reach SABnzbd by a host name, add that name to `host_whitelist` under Config > Special.
 2. Copy `.env.example` to `.env` and fill it in.
-3. Build it, and let it try everything it depends on:
+3. Put the program beside it. Either unpack one from [Releases](https://github.com/ryanwinchester/jugularr/releases), or build it with [Blood](https://github.com/anomalyco/blood) 0.0.25: `blood build jugularr.main -o jugularr`.
+4. Let it try everything it depends on: `./jugularr check`
 
-```sh
-blood build jugularr.main -o jugularr
-./jugularr check
-```
+The released programs run on:
+
+- Linux with glibc 2.34 or newer, such as Debian 12 or Ubuntu 22.04, on x86-64 or arm64. A minimal system also needs the `ca-certificates` package.
+- macOS 15 or newer on Apple silicon. They aren't signed, so after a download with a browser, run `xattr -d com.apple.quarantine jugularr` once.
+
+There is none for Windows. The Linux one runs there in Docker or WSL.
 
 ## Use
 
@@ -57,4 +60,6 @@ There are no user accounts: anyone who can reach the port can use it. Keep it on
 
 ## Work on it
 
-`./scripts/check` runs every check. [ARCHITECTURE.md](ARCHITECTURE.md) explains the code, and [AGENTS.md](AGENTS.md) has the rules.
+`./scripts/check` runs every check, and GitHub runs it on every push. [ARCHITECTURE.md](ARCHITECTURE.md) explains the code, and [AGENTS.md](AGENTS.md) has the rules.
+
+To release, put the new version in `src/package.blood` and in `src/app/main.blood`, commit, and push a tag for it, such as `v0.1.0`. GitHub builds, tries and publishes the programs. `./scripts/package` does the same here for one platform, without publishing.
