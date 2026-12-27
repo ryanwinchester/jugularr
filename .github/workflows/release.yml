@@ -1,11 +1,9 @@
-# Checks, builds and packs jugularr on every push. A tag such as v0.1.0 also publishes the result.
-name: build
+# Checks, builds, packs and publishes jugularr when a version tag such as v0.1.0 is pushed.
+name: release
 
 on:
   push:
-    branches: ["**"]
-    tags: ["v*"]
-  pull_request:
+    tags: ["v[0-9]*"]
 
 permissions:
   contents: read
@@ -13,7 +11,7 @@ permissions:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   # A release that is being published is left to finish.
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  cancel-in-progress: false
 
 defaults:
   run:
@@ -59,8 +57,7 @@ jobs:
       - name: Check
         run: ./scripts/check
       - name: Package
-        run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then ./scripts/package "${GITHUB_REF_NAME#v}"; else ./scripts/package; fi
+        run: ./scripts/package "${GITHUB_REF_NAME#v}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.platform }}
@@ -68,7 +65,6 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.ref_type == 'tag'
     needs: build
     runs-on: ubuntu-24.04
     permissions:

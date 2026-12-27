@@ -57,7 +57,7 @@ There are no user accounts: anyone who can reach the port can use it. Keep it on
 
 ## Work on it
 
-`./scripts/check` runs every check, and GitHub runs it on every push. [ARCHITECTURE.md](ARCHITECTURE.md) explains the code, and [AGENTS.md](AGENTS.md) has the rules.
+`./scripts/check` runs every check. GitHub runs it only for a release, so run it before you push. [ARCHITECTURE.md](ARCHITECTURE.md) explains the code, and [AGENTS.md](AGENTS.md) has the rules.
 
 To release, put the new version in `src/package.blood` and in `src/app/main.blood`, commit, and push a tag for it, such as `v0.1.0`. GitHub builds, tries and publishes the programs. `./scripts/package` does the same here for one platform, without publishing.
 

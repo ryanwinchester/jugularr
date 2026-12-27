@@ -14,7 +14,7 @@ How the app is built and works is in [ARCHITECTURE.md](../ARCHITECTURE.md).
 | 4. TV | Single episodes, season packs and newly aired episodes work | Done with the same stand-ins; not yet with the real ones |
 | 5. Web UI | You can search, request, see status, retry and pick a release by hand | Done with the same stand-ins |
 | 6. Migration | The Sonarr and Radarr libraries are imported and nothing downloads twice | Done with real Radarr and Sonarr and a stand-in TMDB; not yet with your libraries |
-| 7. Releases | A version tag makes GitHub build, test and publish programs for each platform | Builds and tests on every push; nothing published yet |
+| 7. Releases | A version tag makes GitHub build, test and publish programs for each platform | Built and tested on all three platforms; nothing published yet |
 
 The app uses its own SABnzbd category, so it can run beside the current stack until step 6.
 
@@ -36,7 +36,7 @@ Put off on 2026-12-27; development goes on with stand-ins. Until these are done,
 
 ## Step 7: releases built by GitHub
 
-`.github/workflows/build.yml` checks, builds and packs the program for Linux x86-64, Linux arm64 and macOS arm64 on every push. Each is tried before it is packed: it has to give its version, reach TMDB over HTTPS and serve its web page. A tag such as `v0.1.0` also publishes them with a `SHA256SUMS.txt`.
+`.github/workflows/release.yml` runs only when a version tag such as `v0.1.0` is pushed. It checks, builds and packs the program for Linux x86-64, Linux arm64 and macOS arm64. Each is tried before it is packed: it has to give its version, reach TMDB over HTTPS and serve its web page. Then it publishes them with a `SHA256SUMS.txt`.
 
 - [ ] Publish the first release. Until a tag is pushed, that last step hasn't run.
 - [x] A license: AGPL-3.0-only, chosen on 2026-12-27
@@ -57,7 +57,7 @@ Not in the first version: anime numbering, daily shows, torrents, more than one 
 - **Blood's TLS is unaudited**, and the TMDB and NZBGeek keys pass through it. Accepted for home use. All requests go through the `http.Client` service, so the transport can be swapped.
 - **Episode numbering.** TMDB sometimes numbers episodes differently from release names, which follow TVDB or the original broadcast. A release picked by hand for an episode is filed as that episode, whatever its name says.
 - **Size limits are estimates.** A two-hour 1080p movie must be roughly 0.7–19 GB. Tune them against real results.
-- **Linux builds** have to happen on Linux, because cross-building from macOS fails at the link step. GitHub does it on every push. The program needs only glibc and `ca-certificates` to run.
+- **Linux builds** have to happen on Linux, because cross-building from macOS fails at the link step. GitHub does it for each release. The program needs only glibc and `ca-certificates` to run.
 
 ## Known gaps
 
