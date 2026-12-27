@@ -26,6 +26,7 @@ pub struct Movie {
     pub minutes: u64,
     /// ISO 639-1.
     pub language: str,
+    pub poster: Option<str>,
     /// When a proper copy can exist. `None` if no date is known yet.
     pub available_on: Option<std.time.Date>,
 }
@@ -38,6 +39,7 @@ pub struct Show {
     pub aliases: Vec<str>,
     pub year: Option<u64>,
     pub language: str,
+    pub poster: Option<str>,
     /// Season numbers. Season 0 holds the specials.
     pub seasons: Vec<u64>,
 }
@@ -92,6 +94,7 @@ pub fn movie(s: jugularr.settings.Settings, id: u64) -> Movie needs { http.Clien
         year: year_of(m.release_date ?? ""),
         minutes: m.runtime ?? 0,
         language: m.original_language ?? "",
+        poster: m.poster_path.clone(),
         available_on: earliest(home, assumed),
     }
 }
@@ -108,6 +111,7 @@ pub fn show(s: jugularr.settings.Settings, id: u64) -> Show needs { http.Client 
         name: r.name.clone(),
         year: year_of(r.first_air_date ?? ""),
         language: r.original_language ?? "",
+        poster: r.poster_path.clone(),
         seasons: [season.season_number for season in r.seasons],
     }
 }
@@ -195,6 +199,7 @@ priv struct MovieReply {
     original_language: Option<str>,
     release_date: Option<str>,
     runtime: Option<u64>,
+    poster_path: Option<str>,
     release_dates: ReleaseCountries,
     alternative_titles: MovieAliases,
 }
@@ -213,6 +218,7 @@ priv struct ShowReply {
     original_name: Option<str>,
     original_language: Option<str>,
     first_air_date: Option<str>,
+    poster_path: Option<str>,
     seasons: Vec<SeasonSummary>,
     external_ids: ExternalIds,
     alternative_titles: ShowAliases,

@@ -7,7 +7,7 @@ pub fn settings() -> jugularr.settings.Settings {
         tmdb_token: std.Redacted.new("tmdb-secret"), nzbgeek_key: std.Redacted.new("geek-secret"),
         sabnzbd_url: "http://sab:8080", sabnzbd_key: std.Redacted.new("sab-secret"),
         jellyfin_url: "https://jellyfin.local", jellyfin_key: std.Redacted.new("jelly-secret"),
-        database: "jugularr.db", movies_dir: "/media/movies", shows_dir: "/media/shows",
+        port: 7979, database: "jugularr.db", movies_dir: "/media/movies", shows_dir: "/media/shows",
         jellyfin_movies_dir: .None, jellyfin_shows_dir: .None, sabnzbd_downloads_dir: .None, downloads_dir: .None,
     }
 }

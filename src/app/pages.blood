@@ -1,0 +1,268 @@
+/// The web pages, made from what the database and the services say. Nothing here reads or writes.
+namespace jugularr.pages
+
+/// A page in its frame. A `live` one keeps itself up to date.
+pub fn frame(title: str, query: str, live: bool, body: html.Html) -> html.Html {
+    let main = if live { html"<main data-live>$body</main>" } else { html"<main>$body</main>" }
+    html"""
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>$title - jugularr</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header>
+<a class="brand" href="/"><img src="/icon.svg" alt=""> jugularr</a>
+<form action="/search" role="search">
+<input type="search" name="q" value="$query" placeholder="Search movies and shows" aria-label="Search movies and shows" required>
+<button>Search</button>
+</form>
+</header>
+$main
+</body>
+</html>
+"""
+}
+
+/// What went wrong, and nothing else.
+pub fn problem(why: str) -> html.Html {
+    html"<h1>That didn't work</h1><p>$why</p><p><a href='/'>Back to your titles</a></p>"
+}
+
+/// Every title, latest first.
+pub fn home(titles: Vec<jugularr.store.Progress>, troubles: Vec<jugularr.store.Trouble>, now: i64) -> html.Html {
+    if titles.is_empty() {
+        return html"${notices(troubles, now)}<h1>Nothing here yet</h1><p>Search for a movie or show above and ask for it. It will turn up in Jellyfin once it has been found and downloaded.</p>"
+    }
+    let cards: Vec<html.Html> = []
+    for i in 0..titles.len() { cards.push(card(titles[titles.len() - 1 - i])) }
+    html"${notices(troubles, now)}<h1>Your titles</h1><ul class='wall'>$cards</ul>"
+}
+
+priv fn card(p: jugularr.store.Progress) -> html.Html {
+    let total: u64 = 0
+    let have: u64 = 0
+    for (state, n) in p.items {
+        total += n
+        if state is .Have { have += n }
+    }
+    let year = if p.title.year is .Some(y) { "$y" } else { "" }
+    // A movie's bar is its download; a show's is how much of it we have.
+    let bar = match p.title.kind {
+        .Movie if have == 0 => if p.percent is .Some(n) { html"<progress max='100' value='$n'></progress>" } else { html.Html.empty() }
+        _ => if total > 0 { html"<progress class='${if have == total { "whole" } else { "" }}' max='$total' value='$have'></progress>" } else { html.Html.empty() }
+    }
+    html"<li><a href='/title/${p.id}'>${poster(p.title.name, p.title.poster)}<strong>${p.title.name}</strong><span class='soft small'>$year</span>$bar<span class='small'>${summary(p)}</span></a></li>"
+}
+
+priv fn poster(name: str, path: Option<str>) -> html.Html {
+    if path is .Some(p) { return html"<img class='poster' src='${"https://image.tmdb.org/t/p/w342$p"}' alt='' loading='lazy'>" }
+    let first = ""
+    for c in name.chars() {
+        std.text.push_char(mut first, c)
+        break
+    }
+    html"<span class='poster' aria-hidden='true'>$first</span>"
+}
+
+/// How a title is doing, in a few words: `7 in the library, 2 downloading (40%)`.
+pub fn summary(p: jugularr.store.Progress) -> str {
+    let parts: Vec<str> = []
+    for (state, n) in p.items {
+        let words = match state {
+            .Grabbed if (p.percent ?? 0) > 0 => "downloading (${p.percent ?? 0}%)"
+            _ => state_words(state)
+        }
+        parts.push(match p.title.kind { .Movie => words.clone(), .Show => "$n $words" })
+    }
+    if parts.is_empty() { "no episodes yet" } else { std.text.join(parts, ", ") }
+}
+
+priv fn state_words(state: jugularr.store.Item.State) -> str {
+    match state { .Have => "in the library", .Grabbed => "downloading", .Wanted => "wanted", .Waiting => "not out yet" }
+}
+
+priv fn state_class(state: jugularr.store.Item.State) -> str {
+    match state { .Have => "have", .Grabbed => "grabbed", .Wanted => "wanted", .Waiting => "waiting" }
+}
+
+priv fn notices(troubles: Vec<jugularr.store.Trouble>, now: i64) -> html.Html {
+    if troubles.is_empty() { return html.Html.empty() }
+    let lines = [html"<p>${t.detail} <span class='soft small'>(since ${ago(t.since, now)})</span></p>" for t in troubles]
+    html"<div class='trouble' role='status'>$lines</div>"
+}
+
+/// Something TMDB found, and the id of the title if it was asked for already.
+pub struct Found { pub hit: jugularr.tmdb.Hit, pub title_id: Option<i64> }
+
+pub fn results(query: str, found: Vec<Found>) -> html.Html {
+    if found.is_empty() { return html"<h1>Nothing found for “$query”</h1><p>Check the spelling, or try fewer words.</p>" }
+    let rows: Vec<html.Html> = []
+    for f in found {
+        let year = if f.hit.year is .Some(y) { ", $y" } else { "" }
+        let (kind, get) = match f.hit.kind {
+            .Movie => ("Movie", html"<form method='post' action='/request/movie/${f.hit.id}'><button>Get this movie</button></form>")
+            .Show => ("Show", html"<a class='button' href='/show/${f.hit.id}'>Choose seasons</a>")
+        }
+        let action = if f.title_id is .Some(id) { html"<a class='button quiet' href='/title/$id'>Already asked for</a>" } else { get }
+        let about = if f.hit.overview.is_empty() { html.Html.empty() } else { html"<p>${f.hit.overview}</p>" }
+        rows.push(html"<li>${poster(f.hit.title, f.hit.poster)}<div><h2>${f.hit.title}</h2><p class='soft small'>$kind$year</p>$about$action</div></li>")
+    }
+    html"<h1>Results for “$query”</h1><ul class='hits'>$rows</ul>"
+}
+
+/// Choosing seasons of a show. `asked` are those it was asked for before.
+pub fn seasons(show: jugularr.tmdb.Show, asked: jugularr.store.Seasons) -> html.Html {
+    let boxes: Vec<html.Html> = []
+    for n in show.seasons {
+        let name = if n == 0 { "Specials" } else { "Season $n" }
+        boxes.push(if asked.numbers.contains(n) || asked.all && n > 0 {
+            html"<label class='soft'><input type='checkbox' checked disabled> $name</label>"
+        } else {
+            html"<label><input type='checkbox' name='season' value='$n'> $name</label>"
+        })
+    }
+    let whole = if asked.all { html"<p class='soft'>You already get the whole show, with new seasons as they come.</p>" } else {
+        html"<button name='all' value='1'>Get the whole show</button>"
+    }
+    let year = if show.year is .Some(y) { "$y" } else { "" }
+    html"""
+<div class="about">${poster(show.name, show.poster)}<div><h1>${show.name}</h1><p class="soft">$year</p>
+<form method="post" action="/request/show/${show.id}">
+<fieldset>$boxes</fieldset>
+<div class="actions"><button class="quiet">Get the ticked seasons</button>$whole</div>
+<p class="soft small">The whole show includes seasons still to come, but not the specials.</p>
+</form></div></div>
+"""
+}
+
+pub fn title(p: jugularr.store.Progress, items: Vec<jugularr.store.Item>, attempts: Vec<jugularr.store.Attempt>, troubles: Vec<jugularr.store.Trouble>, now: i64) -> html.Html {
+    let id = p.id
+    let wanted = false
+    let busy = false
+    for i in items {
+        if i.state is .Wanted { wanted = true }
+        if i.state is .Grabbed { busy = true }
+    }
+    let year = if p.title.year is .Some(y) { "$y" } else { "" }
+    let failure = if p.last_failure is .Some(why) { html"<p class='wanted'>The last download failed: $why</p>" } else { html.Html.empty() }
+    let actions: Vec<html.Html> = []
+    if wanted { actions.push(html"<form method='post' action='/title/$id/retry'><button>Search again now</button></form>") }
+    if p.title.kind is .Show { actions.push(html"<a class='button quiet' href='/show/${p.title.tmdb_id}'>Choose seasons</a>") }
+    if !busy {
+        actions.push(html"<details><summary class='button quiet'>Remove</summary><form method='post' action='/title/$id/remove'><p class='small'>This stops looking for it. Files already in the library stay.</p><button>Yes, remove it</button></form></details>")
+    }
+    let body = match p.title.kind { .Movie => movie_part(id, items), .Show => show_part(id, items) }
+    html"""
+${notices(troubles, now)}<div class="about">${poster(p.title.name, p.title.poster)}<div><h1>${p.title.name}</h1><p class="soft">$year</p><p>${summary(p)}</p>$failure
+<div class="actions">$actions</div></div></div>
+$body
+${history(attempts, now)}
+"""
+}
+
+priv fn movie_part(id: i64, items: Vec<jugularr.store.Item>) -> html.Html {
+    if items.is_empty() { return html.Html.empty() }
+    let date = if items[0].available_on is .Some(d) { "Out at home from about ${std.time.format_date(d)}." } else { "No release date is known yet." }
+    let pick = if items[0].state is .Wanted | .Waiting { html"<p><a href='/title/$id/releases?item=${items[0].id}'>Pick a release yourself</a></p>" } else { html.Html.empty() }
+    html"<p>$date</p>$pick"
+}
+
+priv fn show_part(id: i64, items: Vec<jugularr.store.Item>) -> html.Html {
+    let parts: Vec<html.Html> = []
+    let from: u64 = 0
+    while from < items.len() {
+        let season = items[from].season
+        let to = from
+        let missing: u64 = 0
+        let rows: Vec<html.Html> = []
+        while to < items.len() && items[to].season == season {
+            let i: view jugularr.store.Item = items[to]
+            let date = if i.available_on is .Some(d) { std.time.format_date(d) } else { "no date" }
+            let pick = if i.state is .Wanted | .Waiting {
+                missing += 1
+                html"<a href='/title/$id/releases?item=${i.id}'>Pick a release</a>"
+            } else { html.Html.empty() }
+            rows.push(html"<tr><td class='fixed'>${i.episode}</td><td class='name'>${i.name}</td><td class='fixed date'>$date</td><td class='fixed ${state_class(i.state)}'>${state_words(i.state)}</td><td class='fixed'>$pick</td></tr>")
+            to += 1
+        }
+        let name = if season == 0 { "Specials" } else { "Season $season" }
+        let pack = if missing > 1 { html"<p><a href='/title/$id/releases?season=$season'>Pick a season pack</a></p>" } else { html.Html.empty() }
+        parts.push(html"<h2>$name</h2><div class='scroll'><table><thead><tr><th>Episode</th><th>Name</th><th class='date'>Airs</th><th>State</th><th></th></tr></thead><tbody>$rows</tbody></table></div>$pack")
+        from = to
+    }
+    html"$parts"
+}
+
+priv fn history(attempts: Vec<jugularr.store.Attempt>, now: i64) -> html.Html {
+    if attempts.is_empty() { return html.Html.empty() }
+    let rows: Vec<html.Html> = []
+    for a in attempts {
+        let (class, words) = match a.state {
+            .Open { percent } => ("grabbed", "downloading, $percent%")
+            .Done => ("have", "in the library")
+            .Failed { reason } => ("wanted", "failed: $reason")
+        }
+        rows.push(html"<tr><td class='name'>${a.name}</td><td class='$class'>$words</td><td class='fixed soft'>${ago(a.started_at, now)}</td></tr>")
+    }
+    html"<h2>Downloads</h2><div class='scroll'><table><thead><tr><th>Release</th><th>State</th><th>Started</th></tr></thead><tbody>$rows</tbody></table></div>"
+}
+
+/// Releases to pick from. `what` is the item they are for, and `field` with `value` how the form names it.
+pub struct Picking { pub title_id: i64, pub what: str, pub field: str, pub value: i64, pub wider: bool }
+
+pub fn releases(p: Picking, judged: Vec<jugularr.rank.Judged>, tried: Vec<str>) -> html.Html {
+    let back = html"<p><a href='/title/${p.title_id}'>Back</a></p>"
+    let wider = if p.wider {
+        html"<p>Is it numbered differently elsewhere? <a href='/title/${p.title_id}/releases?item=${p.value}&amp;wide=1'>Look through the whole season</a>. What you pick is filed as this episode, whatever its name says.</p>"
+    } else { html.Html.empty() }
+    if judged.is_empty() { return html"$back<h1>${p.what}</h1><p>NZBGeek has nothing for this.</p>$wider" }
+    let rows: Vec<html.Html> = []
+    for j in judged {
+        let (class, words) = match j.refusal { .None => ("have", "good match"), .Some(r) => ("wanted", refusal_words(r)) }
+        let before = if tried.contains(j.candidate.guid) { html"<br><span class='soft small'>tried before</span>" } else { html.Html.empty() }
+        rows.push(html"<tr><td class='name'>${j.candidate.name}$before</td><td class='fixed'>${size(j.candidate.size_bytes)}</td><td class='fixed'>${j.candidate.grabs}</td><td class='$class'>$words</td><td class='fixed'><form method='post' action='/title/${p.title_id}/grab'><input type='hidden' name='${p.field}' value='${p.value}'><input type='hidden' name='guid' value='${j.candidate.guid}'><input type='hidden' name='name' value='${j.candidate.name}'><button class='quiet' aria-label='Download ${j.candidate.name}'>Download</button></form></td></tr>")
+    }
+    html"$back<h1>${p.what}</h1><p class='soft'>Best first. Those that wouldn't be picked automatically say why.</p>$wider<div class='scroll'><table><thead><tr><th>Release</th><th>Size</th><th>Grabs</th><th>Verdict</th><th></th></tr></thead><tbody>$rows</tbody></table></div>"
+}
+
+priv fn refusal_words(r: jugularr.rank.Refusal) -> str {
+    match r {
+        .Title => "another title"
+        .Year => "another year, or none named"
+        .Episode => "another episode"
+        .Extras => "extras or a sample"
+        .Password => "needs a password"
+        .Prerelease => "filmed in a cinema"
+        .Disc => "a whole disc"
+        .ThreeD => "3D"
+        .Language => "dubbed"
+        .HardcodedSubtitles => "burned-in subtitles"
+        .DolbyVisionOnly => "needs a Dolby Vision screen"
+        .Source => "doesn't say what it was made from"
+        .Resolution => "another resolution"
+        .TooSmall => "too small to be real"
+        .TooLarge => "too large"
+    }
+}
+
+/// `4.7 GB`, or `380 MB`.
+priv fn size(bytes: u64) -> str {
+    if bytes < 1_000_000_000 { return "${bytes / 1_000_000} MB" }
+    "${bytes / 1_000_000_000}.${bytes % 1_000_000_000 / 100_000_000} GB"
+}
+
+/// `just now`, `5 minutes ago`, `3 days ago`.
+priv fn ago(then: i64, now: i64) -> str {
+    let s = if now > then { now - then } else { 0 }
+    let (n, unit) = if s < 60 { return "just now" }
+        else if s < 3600 { (s / 60, "minute") }
+        else if s < 86_400 { (s / 3600, "hour") }
+        else { (s / 86_400, "day") }
+    "$n $unit${if n == 1 { "" } else { "s" }} ago"
+}

@@ -16,7 +16,7 @@ priv fn wanting_season() -> bsqlite.Database needs { std.sys.Fs } fails { bsqlit
     jugularr.store.prepare(mut db)?
     let id = jugularr.store.save_title(mut db, jugularr.Title {
         kind: .Show, tmdb_id: 5908, imdb_id: .None, tvdb_id: .Some(77424), name: "Man with a Camera",
-        aliases: [], year: .Some(1958), language: "en",
+        aliases: [], year: .Some(1958), language: "en", poster: .None,
     })?
     for n in 1..=4 {
         let _ = jugularr.store.save_item(mut db, id, 2, n, "Episode $n", 45, .Some(std.time.parse_date("2025-01-17") ?? fail .Mismatch))?
@@ -184,5 +184,52 @@ test "a scrambled name is fine for a single episode, another episode's isn't" {
             }
             assert states(mut db)? == state
         }
+    }
+}
+
+test "what a person picked for an episode is that episode, unless it is a pack" {
+    let cases = [
+        // Numbered differently elsewhere.
+        (episode_name(4), "man.with.a.camera.s02e04.mkv", "WHWW")
+        (PACK, "man.with.a.camera.s02e02.mkv", "WHWW")
+        (PACK, "man.with.a.camera.s02e04.mkv", "WWWW")
+    ]
+    for (name, file, state) in cases {
+        provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+            let db = wanting_season()?
+            defer bsqlite.Database.close(move db)
+            let second = jugularr.store.due(mut db, 1000)?[1].id
+            let id = jugularr.store.start_download(mut db, 1, [second], "one", name, 1000, true)?
+            jugularr.store.set_job(mut db, id, "job-1")?
+            std.sys.Fs.make_dir_all(PACK_AT)?
+            std.sys.write_text("$PACK_AT/$file", "video")?
+            provide { http.Client.Stub(.empty()) } {
+                sabnzbd("", completed(name, PACK_AT))
+                settle(mut db, jugularr.fixtures.settings(), 1010)?
+            }
+            assert states(mut db)? == state
+            if state == "WHWW" { assert library()? == ["Man with a Camera (1958) S02E02.mkv"] }
+        }
+    }
+}
+
+test "SABnzbd being away is noted, and progress once it is back" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let db = wanting_season()?
+        defer bsqlite.Database.close(move db)
+        let ids = [i.id for i in jugularr.store.due(mut db, 1000)?]
+        let id = jugularr.store.start_download(mut db, 1, ids, "pack", PACK, 1000)?
+        jugularr.store.set_job(mut db, id, "job-1")?
+        provide { http.Client.Stub(.empty()) } {
+            http.ClientStubCtrl.on(.Get, .Any, 503, "")
+            settle(mut db, jugularr.fixtures.settings(), 1010)?
+        }
+        assert [t.service.clone() for t in jugularr.store.troubles(mut db)?] == ["SABnzbd"]
+        provide { http.Client.Stub(.empty()) } {
+            sabnzbd("{\"nzo_id\": \"job-1\", \"filename\": \"x\", \"status\": \"Downloading\", \"percentage\": \"42\"}", "")
+            settle(mut db, jugularr.fixtures.settings(), 1020)?
+        }
+        assert jugularr.store.troubles(mut db)?.is_empty()
+        assert jugularr.store.progress(mut db, 1)? is .Some(p) && p.percent == .Some(42)
     }
 }

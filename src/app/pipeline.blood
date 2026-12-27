@@ -17,12 +17,19 @@ priv const QUICK_TRIES: u64 = 3
 pub fn settle(mut db: bsqlite.Database, s: jugularr.settings.Settings, now: i64) needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error } {
     let downloads = jugularr.store.open_downloads(mut db)?
     if downloads.is_empty() { return }
-    let jobs = try { jugularr.sabnzbd.jobs(s)? } catch { e => { say("$e"); return } }
+    let jobs = try { jugularr.sabnzbd.jobs(s)? } catch {
+        e => {
+            say("$e")
+            jugularr.store.note_trouble(mut db, jugularr.sabnzbd.SERVICE, "$e", now)?
+            return
+        }
+    }
+    jugularr.store.clear_trouble(mut db, jugularr.sabnzbd.SERVICE)?
     for d in downloads {
         let found = find_job(mut db, d, jobs)?
         let .Some(job) = found else {
             if d.job_id.is_none() {
-                if !send(mut db, s, d)? && now - d.started_at > GRACE_S { give_up(mut db, d, "SABnzbd won't take it")? }
+                if !send(mut db, s, d, now)? && now - d.started_at > GRACE_S { give_up(mut db, d, "SABnzbd won't take it")? }
             } else if now - d.started_at > GRACE_S {
                 give_up(mut db, d, "SABnzbd no longer has it")?
             }
@@ -30,9 +37,9 @@ pub fn settle(mut db: bsqlite.Database, s: jugularr.settings.Settings, now: i64)
         }
         if d.job_id.is_none() { jugularr.store.set_job(mut db, d.id, job.id)? }
         match job.state {
-            .Active { .. } => {}
+            .Active { percent } => { if percent != d.percent { jugularr.store.set_percent(mut db, d.id, percent)? } }
             .Failed { reason } => { give_up(mut db, d, reason)? }
-            .Completed { path } => { bring_in(mut db, s, d, s.local_path(path))? }
+            .Completed { path } => { bring_in(mut db, s, d, s.local_path(path), now)? }
         }
     }
 }
@@ -69,7 +76,7 @@ priv fn search_due(mut db: bsqlite.Database, s: jugularr.settings.Settings, prof
         let label = label_of(title, item)
         if title.kind is .Movie {
             searches += 1
-            let candidates = heard(try { find_movie(s, title)? }, label, now)?
+            let candidates = heard(mut db, try { find_movie(s, title)? }, label, now)?
             let best = pick(mut db, title, item.title_id, .Movie, item.minutes, move candidates, profile)?
             if best is .Some(b) { grab(mut db, s, label, item, [item.id], b, now)? } else { none_for(mut db, label, item, now)? }
             continue
@@ -78,7 +85,7 @@ priv fn search_due(mut db: bsqlite.Database, s: jugularr.settings.Settings, prof
         if packs_tried.insert("${item.title_id}/${item.season}") && suits_pack(season) {
             searches += 1
             let name = "${jugularr.library.label(title)} season ${item.season}"
-            let candidates = heard(try { find_season(s, title, item.season)? }, name, now)?
+            let candidates = heard(mut db, try { find_season(s, title, item.season)? }, name, now)?
             let kind = jugularr.rank.Item.Season { season: item.season, episodes: season.len() }
             let best = pick(mut db, title, item.title_id, kind, usual_minutes(season), move candidates, profile)?
             if best is .Some(b) {
@@ -89,7 +96,7 @@ priv fn search_due(mut db: bsqlite.Database, s: jugularr.settings.Settings, prof
             }
         }
         searches += 1
-        let candidates = heard(try { find_episode(s, title, item)? }, label, now)?
+        let candidates = heard(mut db, try { find_episode(s, title, item)? }, label, now)?
         let kind = jugularr.rank.Item.Episode { season: item.season, episode: item.episode }
         let minutes = if item.minutes > 0 { item.minutes } else { usual_minutes(season) }
         let best = pick(mut db, title, item.title_id, kind, minutes, move candidates, profile)?
@@ -110,11 +117,15 @@ priv fn search_due(mut db: bsqlite.Database, s: jugularr.settings.Settings, prof
 
 /// The releases an answer holds. None when this one search was turned down; no answer at all ends
 /// the round.
-priv fn heard(move answer: std.Result<Vec<jugularr.rank.Candidate>, jugularr.api.Error>, label: str, now: i64) -> Vec<jugularr.rank.Candidate> needs { std.sys.Stdio } fails { Pause } {
+priv fn heard(mut db: bsqlite.Database, move answer: std.Result<Vec<jugularr.rank.Candidate>, jugularr.api.Error>, label: str, now: i64) -> Vec<jugularr.rank.Candidate> needs { std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error, Pause } {
     match move answer {
-        .Ok(candidates) => candidates
+        .Ok(candidates) => {
+            jugularr.store.clear_trouble(mut db, jugularr.nzbgeek.SERVICE)?
+            candidates
+        }
         .Err(e) => {
             say("$label: $e")
+            if !(e is .Missing { .. } | .Refused { .. }) { jugularr.store.note_trouble(mut db, jugularr.nzbgeek.SERVICE, "$e", now)? }
             match e {
                 // Asking again and again with a bad key could get the account blocked.
                 .Limited { .. } | .Unauthorized { .. } => fail Pause { until: now + 3600 }
@@ -165,6 +176,28 @@ priv fn pick(mut db: bsqlite.Database, t: jugularr.Title, title_id: i64, item: j
     .Some(ranked[0].candidate.clone())
 }
 
+/// What someone is picking a release for.
+pub enum Choice {
+    Item { item: jugularr.store.Item },
+    Season { number: u64 },
+}
+
+/// Every release NZBGeek has for the choice, best first, those that wouldn't be grabbed
+/// automatically with the reason. `widely` looks through the whole season for an episode, in case it
+/// goes by another number.
+pub fn releases(s: jugularr.settings.Settings, t: jugularr.Title, choice: Choice, season: Vec<jugularr.store.Item>, widely: bool, profile: jugularr.rank.Profile) -> Vec<jugularr.rank.Judged> needs { http.Client } fails { jugularr.api.Error } {
+    let (candidates, kind, minutes): (Vec<jugularr.rank.Candidate>, jugularr.rank.Item, u64) = match choice {
+        .Season { number } => (find_season(s, t, number)?, .Season { season: number, episodes: season.len() }, usual_minutes(season))
+        .Item { item } if t.kind is .Movie => (find_movie(s, t)?, .Movie, item.minutes)
+        .Item { item } => (
+            if widely { find_season(s, t, item.season)? } else { find_episode(s, t, item)? },
+            .Episode { season: item.season, episode: item.episode },
+            if item.minutes > 0 { item.minutes } else { usual_minutes(season) },
+        )
+    }
+    jugularr.rank.rank(candidates, jugularr.rank.Wanted { titles: names(t), year: t.year, item: kind, minutes, language: t.language.clone() }, profile)
+}
+
 /// Claims the items for a release and sends it to SABnzbd.
 priv fn grab(mut db: bsqlite.Database, s: jugularr.settings.Settings, label: str, item: jugularr.store.Item, ids: Vec<i64>, best: jugularr.rank.Candidate, now: i64) needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error } {
     if jugularr.store.failures(mut db, item.id)? >= QUICK_TRIES { jugularr.store.put_off(mut db, item, now)? }
@@ -175,7 +208,8 @@ priv fn grab(mut db: bsqlite.Database, s: jugularr.settings.Settings, label: str
     say("$label: grabbing ${best.name}")
     let _ = send(mut db, s, jugularr.store.Download {
         id, title_id: item.title_id, guid: best.guid.clone(), name: best.name.clone(), job_id: .None, started_at: now,
-    })?
+        by_hand: false, percent: 0,
+    }, now)?
 }
 
 priv fn none_for(mut db: bsqlite.Database, label: str, item: jugularr.store.Item, now: i64) needs { std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error } {
@@ -230,9 +264,13 @@ priv fn find_job(mut db: bsqlite.Database, d: jugularr.store.Download, jobs: Vec
 
 /// Hands a download to SABnzbd. If that fails it stays open, and the next `settle` first checks
 /// whether SABnzbd got it after all. Returns whether it was taken.
-priv fn send(mut db: bsqlite.Database, s: jugularr.settings.Settings, d: jugularr.store.Download) -> bool needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error } {
+priv fn send(mut db: bsqlite.Database, s: jugularr.settings.Settings, d: jugularr.store.Download, now: i64) -> bool needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error } {
     let sent = try { jugularr.sabnzbd.add(s, jugularr.nzbgeek.nzb_url(s, d.guid), d.name)? } catch {
-        e => { say("${d.name}: $e"); return false }
+        e => {
+            say("${d.name}: $e")
+            jugularr.store.note_trouble(mut db, jugularr.sabnzbd.SERVICE, "$e", now)?
+            return false
+        }
     }
     jugularr.store.set_job(mut db, d.id, sent)?
     true
@@ -244,7 +282,7 @@ priv fn give_up(mut db: bsqlite.Database, d: jugularr.store.Download, reason: st
 }
 
 /// Moves a finished download into the library. Trouble with folders leaves it open to try again.
-priv fn bring_in(mut db: bsqlite.Database, s: jugularr.settings.Settings, d: jugularr.store.Download, path: str) needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error } {
+priv fn bring_in(mut db: bsqlite.Database, s: jugularr.settings.Settings, d: jugularr.store.Download, path: str, now: i64) needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error } {
     let found = jugularr.store.title(mut db, d.title_id)?
     let .Some(title) = found else { return }
     let parts = jugularr.store.parts(mut db, d.id)?
@@ -254,14 +292,14 @@ priv fn bring_in(mut db: bsqlite.Database, s: jugularr.settings.Settings, d: jug
         if finished_before(part) is .Some(target) { files.push((part.item_id, target)) } else { left.push(part.clone()) }
     }
     if !left.is_empty() {
-        let moves = try { plan(s, title, path, left, parts.len() == 1)? } catch {
+        let moves = try { plan(s, title, path, left, if parts.len() != 1 { .Many } else if trusted(d) { .Trusted } else { .One })? } catch {
             jugularr.library.Error.NoVideo => []
-            e => { say("${d.name}: $e"); return }
+            e => return stuck(mut db, d, "$e", now)?
         }
         for m in moves {
             // All of them before the move: a file with two episodes is in place for both or neither.
             for id in m.items { jugularr.store.set_moving(mut db, d.id, id, m.from, m.to)? }
-            try { jugularr.library.move_video(m.from, m.to)? } catch { e => { say("${d.name}: $e"); return } }
+            try { jugularr.library.move_video(m.from, m.to)? } catch { e => return stuck(mut db, d, "$e", now)? }
             for id in m.items { files.push((id, m.to.clone())) }
         }
     }
@@ -279,17 +317,47 @@ priv fn bring_in(mut db: bsqlite.Database, s: jugularr.settings.Settings, d: jug
     say("${jugularr.library.label(title)}: ${files.len()} of ${parts.len()} from ${d.name} in the library")
     for place in news {
         // Jellyfin also looks for itself now and then, so this isn't worth holding things up for.
-        try { jugularr.jellyfin.announce(s, s.jellyfin_path(place))? } catch { e => { say("$e") } }
+        match try { jugularr.jellyfin.announce(s, s.jellyfin_path(place))? } {
+            .Ok(_) => jugularr.store.clear_trouble(mut db, jugularr.jellyfin.SERVICE)?
+            .Err(e) => {
+                say("$e")
+                jugularr.store.note_trouble(mut db, jugularr.jellyfin.SERVICE, "$e", now)?
+            }
+        }
     }
     jugularr.store.finish_download(mut db, d.id, files)?
+    jugularr.store.clear_trouble(mut db, IMPORT)?
 }
+
+/// Stands in for a service where trouble is with our own folders.
+priv const IMPORT: str = "Import"
+
+/// Leaves a finished download for the next round.
+priv fn stuck(mut db: bsqlite.Database, d: jugularr.store.Download, why: str, now: i64) needs { std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error } {
+    say("${d.name}: $why")
+    jugularr.store.note_trouble(mut db, IMPORT, "${d.name}: $why", now)?
+}
+
+/// What a download was meant to bring, and how far to go by the names of its files.
+@derive(Copy)
+priv enum Aim {
+    /// Several episodes: only names tell which is which.
+    Many,
+    /// One. A video whose name says nothing is taken to be it.
+    One,
+    /// One that a person picked. Its name may well number it differently from TMDB.
+    Trusted,
+}
+
+/// A pack was picked for the episode in it, not to pass for one.
+priv fn trusted(d: jugularr.store.Download) -> bool { d.by_hand && !(jugularr.release.parse(d.name).numbering is .Season { .. }) }
 
 /// One file to move, and the items it holds.
 priv struct Move { from: str, to: str, items: Vec<i64> }
 
 /// Matches the videos of a download to the items it was meant to bring. Items without one are left
 /// out.
-priv fn plan(s: jugularr.settings.Settings, t: jugularr.Title, path: str, parts: Vec<jugularr.store.Part>, alone: bool) -> Vec<Move> needs { std.sys.Fs } fails { jugularr.library.Error } {
+priv fn plan(s: jugularr.settings.Settings, t: jugularr.Title, path: str, parts: Vec<jugularr.store.Part>, aim: Aim) -> Vec<Move> needs { std.sys.Fs } fails { jugularr.library.Error } {
     let videos = jugularr.library.videos(path)?
     if t.kind is .Movie {
         // Samples and extras are smaller.
@@ -299,12 +367,19 @@ priv fn plan(s: jugularr.settings.Settings, t: jugularr.Title, path: str, parts:
     }
     let moves: Vec<Move> = []
     let placed: Set<i64> = Set.new()
+    let only = jugularr.library.Episodes { season: parts[0].season, first: parts[0].episode, last: parts[0].episode }
+    if aim is .Trusted {
+        let from = videos[0].path.clone()
+        for v in videos { if jugularr.library.episodes_in(v.path, path) == .Some(only) { from = v.path.clone(); break } }
+        let to = jugularr.library.episode_path(s, t, only, from)?
+        return [Move { from, to, items: [parts[0].item_id] }]
+    }
     for v in videos {
         let named = jugularr.library.episodes_in(v.path, path)
         let e = if named is .Some(n) { n } else {
             // Names are often scrambled. That's no matter if there is only one thing it can be.
-            if !alone || !placed.is_empty() { continue }
-            jugularr.library.Episodes { season: parts[0].season, first: parts[0].episode, last: parts[0].episode }
+            if aim is .Many || !placed.is_empty() { continue }
+            only
         }
         // The largest comes first, so a sample finds its episode taken.
         let items = [p.item_id for p in parts if p.season == e.season && e.first <= p.episode && p.episode <= e.last && !placed.contains(p.item_id)]

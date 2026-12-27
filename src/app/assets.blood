@@ -1,0 +1,99 @@
+/// The files the web page needs, built into the program.
+namespace jugularr.assets
+
+/// `docs/logo/icon.svg`.
+pub const ICON: str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="jugularr">
+<title>jugularr</title>
+<rect width="512" height="512" rx="116" fill="#1E0610"/>
+<g transform="translate(218.50 288.00) scale(1.2500)">
+<path fill="#FF4557" d="M-174.8 -71.5V-84.5H-152.8Q-124.7 -84.5 -104.3 -72.8Q-92.1 -65.9 -74.1 -47.8Q-56.6 -30.2 -45 -23.7Q-26.2 -13.3 0.7 -13Q43 -13.7 49 -100.8Q49.1 -101.9 49.3 -103Q49.6 -104.2 50.2 -105.4Q50.7 -106.6 51.4 -107.6Q52.2 -108.6 53.1 -109.5Q54.1 -110.4 55.2 -111.1Q56.2 -111.7 57.4 -112.2Q58.6 -112.6 59.9 -112.8Q61.2 -113 62.4 -113Q63.7 -112.9 65 -112.7Q66.2 -112.4 67.4 -111.8Q68.6 -111.3 69.6 -110.6Q70.6 -109.8 71.5 -108.9Q72.4 -107.9 73.1 -106.9Q73.7 -105.8 74.2 -104.6Q74.6 -103.3 74.8 -102.1Q75 -101 75 -99.9V-9.3Q97.2 -13 124 -13H234.8V13H124Q96.6 13 75 17.1V76Q75 95.9 60.9 109.9Q46.9 124 27 124Q7.1 124 -6.9 109.9Q-21 95.9 -21 76Q-21 53.7 -9.2 35.8Q0.5 21.2 17.5 10.8Q10.6 12.7 2.8 12.9Q2.4 13 2 13Q-25.7 13 -45 23.7Q-56.6 30.2 -74.1 47.8Q-92.1 65.9 -104.3 72.8Q-124.7 84.5 -152.8 84.5H-174.8V71.5H-152.8Q-128.2 71.5 -110.7 61.6Q-100.1 55.5 -83.3 38.7Q-66.3 21.5 -53.9 13.9Q-63.7 16.2 -76.6 20.6Q-94.4 26.5 -106.3 28.8Q-125.8 32.5 -152.8 32.5H-174.8V19.5H-152.8Q-127.1 19.5 -108.7 16Q-97.7 13.9 -80.8 8.3Q-63.5 2.5 -51.2 0Q-63.5 -2.5 -80.8 -8.3Q-97.7 -13.9 -108.7 -16Q-127.1 -19.5 -152.8 -19.5H-174.8V-32.5H-152.8Q-125.8 -32.5 -106.3 -28.8Q-94.4 -26.5 -76.6 -20.6Q-63.7 -16.2 -53.9 -13.9Q-66.3 -21.5 -83.3 -38.7Q-100.1 -55.5 -110.7 -61.6Q-128.2 -71.5 -152.8 -71.5H-174.8ZM49 24.2Q41.5 27.1 35 30.6Q5 47.1 5 76Q5 85.1 11.4 91.6Q17.9 98 27 98Q36.1 98 42.6 91.6Q49 85.1 49 76Z"/>
+<path fill="#FFE9DF" d="M62 -176C74.7 -176 85 -165.7 85 -153C85 -140.3 74.7 -130 62 -130C49.3 -130 39 -140.3 39 -153C39 -165.7 49.3 -176 62 -176H62Z"/>
+</g>
+</svg>"##
+
+pub const STYLE: str = r##":root {
+    color-scheme: light dark;
+    --page: light-dark(#fff6f1, #1e0610);
+    --panel: light-dark(#ffffff, #2c0d1a);
+    --line: light-dark(#efd9d0, #4a1c2d);
+    --ink: light-dark(#2a0a16, #ffe9df);
+    --soft: light-dark(#7d5560, #c49aa2);
+    --blood: light-dark(#c91f38, #ff4557);
+    --on-blood: light-dark(#ffffff, #1e0610);
+    --good: light-dark(#157a55, #5fd3a3);
+    --amber: light-dark(#96580a, #f2b45a);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+a { color: var(--blood); }
+h1 { font-size: 1.75rem; line-height: 1.2; margin: 0 0 .25rem; text-wrap: balance; }
+h2 { font-size: 1.125rem; margin: 2rem 0 .5rem; }
+p { margin: 0 0 .75rem; max-width: 65ch; }
+:focus-visible { outline: 3px solid var(--blood); outline-offset: 2px; }
+
+header { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; align-items: center; padding: .75rem clamp(1rem, 4vw, 2.5rem); background: #1e0610; color: #ffe9df; color-scheme: dark; }
+.brand { display: flex; align-items: center; gap: .5rem; color: inherit; text-decoration: none; font-weight: 700; font-size: 1.25rem; }
+.brand img { width: 2.25rem; height: 2.25rem; }
+header form { display: flex; flex: 1 1 16rem; gap: .5rem; max-width: 36rem; }
+main { padding: 1.5rem clamp(1rem, 4vw, 2.5rem) 4rem; max-width: 80rem; margin: 0 auto; }
+
+input[type=search] { flex: 1; min-width: 0; font: inherit; padding: .5rem .75rem; border: 1px solid #6b3245; border-radius: .5rem; background: #2c0d1a; color: inherit; }
+button, .button { display: inline-block; font: inherit; font-weight: 600; min-height: 2.5rem; padding: .4rem 1rem; border: 1px solid var(--blood); border-radius: .5rem; background: var(--blood); color: var(--on-blood); text-decoration: none; cursor: pointer; }
+.quiet { background: transparent; color: var(--blood); }
+.actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: start; margin: 1rem 0; }
+
+.trouble { border: 1px solid var(--amber); border-left-width: .4rem; border-radius: .5rem; padding: .75rem 1rem; margin: 0 0 1.5rem; }
+.trouble p { margin: 0; overflow-wrap: anywhere; }
+.soft { color: var(--soft); }
+.small { font-size: .875rem; }
+
+.wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: 1.5rem 1rem; padding: 0; margin: 1rem 0 0; list-style: none; }
+.wall .small { display: block; }
+.wall a { color: inherit; text-decoration: none; display: block; }
+.wall strong { display: block; line-height: 1.3; margin-top: .5rem; overflow-wrap: anywhere; }
+.poster { display: grid; place-items: center; width: 100%; aspect-ratio: 2 / 3; border-radius: .5rem; background: var(--panel); border: 1px solid var(--line); object-fit: cover; padding: 0; color: var(--soft); font-size: 2.5rem; font-weight: 700; }
+progress { appearance: none; display: block; width: 100%; height: .375rem; border: 0; border-radius: 1rem; overflow: hidden; background: var(--line); margin: .5rem 0 .25rem; }
+progress::-webkit-progress-bar { background: var(--line); }
+progress::-webkit-progress-value { background: var(--blood); }
+progress::-moz-progress-bar { background: var(--blood); }
+progress.whole::-webkit-progress-value { background: var(--good); }
+progress.whole::-moz-progress-bar { background: var(--good); }
+
+.hits { display: grid; gap: 1.5rem; padding: 0; margin: 1rem 0; list-style: none; }
+.hits li, .about { display: grid; grid-template-columns: minmax(5rem, 8rem) 1fr; gap: 1.25rem; align-items: start; }
+.about + p { margin-top: 1rem; }
+.hits h2 { margin: 0; }
+.hits p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-size: .875rem; color: var(--soft); font-weight: 600; }
+th, td { padding: .5rem .75rem .5rem 0; border-bottom: 1px solid var(--line); vertical-align: middle; }
+td { font-variant-numeric: tabular-nums; }
+td.name { overflow-wrap: anywhere; min-width: 12rem; }
+td.fixed { white-space: nowrap; }
+.have { color: var(--good); }
+.grabbed { color: var(--blood); }
+.wanted { color: var(--amber); }
+.waiting { color: var(--soft); }
+
+fieldset { border: 1px solid var(--line); border-radius: .5rem; padding: 1rem; margin: 0 0 1rem; display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; }
+label { display: inline-flex; gap: .5rem; align-items: center; min-height: 2rem; }
+input[type=checkbox] { width: 1.125rem; height: 1.125rem; accent-color: var(--blood); }
+details > summary { list-style: none; }
+details > summary::-webkit-details-marker { display: none; }
+details form { margin-top: .5rem; }
+@media (max-width: 40rem) { .hits li, .about { grid-template-columns: 5rem 1fr; } .date { display: none; } }"##
+
+pub const SCRIPT: str = r##"// Swaps in a fresh copy of the page while something is going on, unless someone is in the middle of
+// using it. Everything works without this.
+const main = document.querySelector("main[data-live]");
+if (main) setInterval(async () => {
+    if (document.hidden || main.contains(document.activeElement) || main.querySelector("details[open]")) return;
+    try {
+        const reply = await fetch(location.href);
+        if (!reply.ok) return;
+        const fresh = new DOMParser().parseFromString(await reply.text(), "text/html").querySelector("main");
+        if (fresh && fresh.innerHTML !== main.innerHTML) main.replaceChildren(...fresh.childNodes);
+    } catch { /* The app is restarting. */ }
+}, 5000);"##

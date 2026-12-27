@@ -15,7 +15,7 @@ priv fn wanting() -> bsqlite.Database needs { std.sys.Fs } fails { bsqlite.Error
     jugularr.store.prepare(mut db)?
     let id = jugularr.store.save_title(mut db, jugularr.Title {
         kind: .Movie, tmdb_id: 28966, imdb_id: .Some("tt0018578"), tvdb_id: .None, name: "Wings",
-        aliases: [], year: .Some(1927), language: "en",
+        aliases: [], year: .Some(1927), language: "en", poster: .None,
     })?
     let _ = jugularr.store.save_item(mut db, id, 0, 0, "Wings", 155, .Some(std.time.parse_date("1927-09-18") ?? fail .Mismatch))?
     let _ = jugularr.store.release(mut db, std.time.parse_date("1928-01-01") ?? fail .Mismatch)?

@@ -21,11 +21,8 @@ pub fn search(s: jugularr.settings.Settings, words: str) needs { http.Client, st
 /// Adds a movie to look for. `run` does the rest.
 pub fn request_movie(mut db: bsqlite.Database, s: jugularr.settings.Settings, id: u64, wall: std.time.Timestamp) needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { Stopped } {
     let details = unwrap(try { jugularr.refresh.fetch_movie(s, id)? })?
+    let _ = unwrap(try { jugularr.refresh.add(mut db, details, jugularr.store.Seasons { all: false, numbers: [] }, wall)? })?
     let today = std.time.utc(wall).date
-    let _ = unwrap(try {
-        let _ = jugularr.refresh.save(mut db, details, seconds(wall))?
-        jugularr.store.release(mut db, today)?
-    })?
     let when = match details.seasons[0].episodes[0].airs_on {
         .Some(date) if date > today => "will be looked for from ${std.time.format_date(date)}"
         .Some(_) => "will be looked for"
@@ -39,15 +36,11 @@ pub fn request_show(mut db: bsqlite.Database, s: jugularr.settings.Settings, id:
     let wanted = jugularr.store.Seasons { all: seasons.is_empty(), numbers: seasons.clone() }
     let details = unwrap(try { jugularr.refresh.fetch_show(s, id, wanted)? })?
     let label = jugularr.library.label(details.title)
-    for n in seasons {
-        if !details.known.contains(n) { fail Stopped { why: "$label has no season $n; it has ${std.text.join(["$k" for k in details.known], ", ")}" } }
+    if details.missing(wanted) is .Some(n) {
+        fail Stopped { why: "$label has no season $n; it has ${std.text.join(["$k" for k in details.known], ", ")}" }
     }
+    let _ = unwrap(try { jugularr.refresh.add(mut db, details, wanted, wall)? })?
     let today = std.time.utc(wall).date
-    unwrap(try {
-        let title_id = jugularr.refresh.save(mut db, details, seconds(wall))?
-        jugularr.store.request_seasons(mut db, title_id, wanted)?
-        let _ = jugularr.store.release(mut db, today)?
-    })?
     let out: u64 = 0
     let total: u64 = 0
     for listing in details.seasons {
@@ -60,30 +53,32 @@ pub fn request_show(mut db: bsqlite.Database, s: jugularr.settings.Settings, id:
 /// Prints every title and how it is doing.
 pub fn status(mut db: bsqlite.Database) needs { std.sys.Fs, std.sys.Stdio } fails { Stopped } {
     for p in unwrap(try { jugularr.store.overview(mut db)? })? {
-        let states: Vec<str> = []
-        for (state, n) in p.items {
-            let words = match state { .Have => "in the library", .Grabbed => "downloading", .Wanted => "wanted", .Waiting => "not out yet" }
-            states.push(match p.title.kind { .Movie => words.clone(), .Show => "$n $words" })
-        }
-        if states.is_empty() { states.push("no episodes yet") }
         let note = if p.last_failure is .Some(why) { "; last failure: $why" } else { "" }
-        print("${jugularr.library.label(p.title)}: ${std.text.join(states, ", ")}$note")?
+        print("${jugularr.library.label(p.title)}: ${jugularr.pages.summary(p)}$note")?
     }
 }
 
 priv fn seconds(wall: std.time.Timestamp) -> i64 { wall.ns / 1_000_000_000 }
 
-/// Searches, downloads and imports until it is stopped, which may be at any moment.
-pub fn run(mut db: bsqlite.Database, s: jugularr.settings.Settings) needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error } {
+/// Searches, downloads and imports until the scope it runs in is cancelled. The process may also be
+/// killed at any moment.
+pub fn work(mut db: bsqlite.Database, s: jugularr.settings.Settings) needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { bsqlite.Error } {
     let quiet_until: i64 = 0
     while true {
         let wall = std.sys.Clock.wall()
         let now = seconds(wall)
-        jugularr.pipeline.settle(mut db, s, now)?
-        jugularr.refresh.refresh_stale(mut db, s, now)?
-        let _ = jugularr.store.release(mut db, std.time.utc(wall).date)?
-        if now >= quiet_until { quiet_until = jugularr.pipeline.search(mut db, s, jugularr.rank.Profile.default(), now)? }
-        std.sys.Clock.sleep(std.time.seconds(15))
+        try {
+            jugularr.pipeline.settle(mut db, s, now)?
+            jugularr.refresh.refresh_stale(mut db, s, now)?
+            let _ = jugularr.store.release(mut db, std.time.utc(wall).date)?
+            if now >= quiet_until { quiet_until = jugularr.pipeline.search(mut db, s, jugularr.rank.Profile.default(), now)? }
+        } catch {
+            // Every step can be done over, so what a busy database interrupts is done next time.
+            bsqlite.Error.Busy => { std.sys.Stdio.eprintln("the database is busy; trying again") }
+            _ => ?
+        }
+        // Short, because a release picked on the web page waits for this.
+        try { std.tasks.sleep(std.time.seconds(5))? } catch { std.tasks.Cancelled {} => return }
     }
 }
 

@@ -1,0 +1,105 @@
+namespace jugularr.web
+
+// The whole page over a database in memory, as a browser would use it. The clock says 1970, so
+// all of it is out but the episode without a date.
+
+priv const WINGS: str = r#"{"id": 28966, "imdb_id": "tt0018578", "title": "Wings", "original_title": "Wings", "original_language": "en",
+    "release_date": "1927-08-12", "runtime": 155, "poster_path": "/d.jpg", "release_dates": {"results": []}, "alternative_titles": {"titles": []}}"#
+priv const CAMERA: str = r#"{"id": 5908, "name": "Man with a Camera", "original_language": "en", "first_air_date": "1958-10-10",
+    "seasons": [{"season_number": 0}, {"season_number": 1}], "external_ids": {"tvdb_id": 77424}, "alternative_titles": {"results": []}}"#
+priv const SEASON: str = r#"{"episodes": [{"episode_number": 1, "name": "One", "air_date": null, "runtime": 50}, {"episode_number": 2, "name": "Two", "air_date": "1958-10-17", "runtime": 50}]}"#
+// Named by someone who would like to run a script here.
+priv const HOSTILE: str = "Man.with.a.Camera.S01E07.<script>alert(1)</script>.1080p.WEB.H264-X"
+
+priv fn services() needs { http.ClientStubCtrl } {
+    http.ClientStubCtrl.on_get("/3/movie/28966", 200, WINGS)
+    http.ClientStubCtrl.on_get("/3/tv/5908", 200, CAMERA)
+    http.ClientStubCtrl.on_get("/3/tv/5908/season/1", 200, SEASON)
+    http.ClientStubCtrl.on_get("/3/search/multi", 200, r#"{"results": [
+        {"id": 28966, "media_type": "movie", "title": "Wings", "release_date": "1927-08-12", "overview": "Planes & <b>mud</b>.", "poster_path": "/d.jpg"},
+        {"id": 5908, "media_type": "tv", "name": "Man with a Camera", "first_air_date": "1958-10-10"}]}"#)
+    http.ClientStubCtrl.on_get("/api", 200, "<rss><channel><item><title>${HOSTILE.replace("<", "&lt;")}</title><guid>abc123</guid><newznab:attr name=\"size\" value=\"2000000000\"/></item></channel></rss>")
+}
+
+priv fn get(path: str) -> http.TestRes needs { http.App } { http.call_req(http.TestReq.get(path).host("tv.lan:7979")) }
+
+priv fn post(path: str, fields: str) -> http.TestRes needs { http.App } {
+    http.call_req(http.TestReq.post(path).host("tv.lan:7979").header("Origin", "http://tv.lan:7979")
+        .header("Content-Type", "application/x-www-form-urlencoded").body_text(fields))
+}
+
+test "a movie is searched for, asked for, and removed" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, std.sys.MemFs, http.Client.Stub(.empty()), Site(jugularr.fixtures.settings()) } {
+        services()
+        assert get("/").body_text()?.contains("Nothing here yet")
+        let found = get("/search?q=wings+%26+more").body_text()?
+        assert found.contains("wings &amp; more") && found.contains("Planes &amp; &lt;b&gt;mud&lt;/b&gt;.")
+        assert found.contains("/request/movie/28966") && found.contains("/show/5908")
+
+        let sent = post("/request/movie/28966", "")
+        assert sent.status == 303 && sent.header("location") == .Some("/title/1")
+        assert get("/title/1").body_text()?.contains("wanted")
+        assert get("/").body_text()?.contains("https://image.tmdb.org/t/p/w342/d.jpg")
+        assert get("/search?q=wings").body_text()?.contains("Already asked for")
+
+        assert post("/title/1/remove", "").status == 303
+        assert get("/title/1").status == 404 && get("/").body_text()?.contains("Nothing here yet")
+    }
+}
+
+test "a release is picked by hand, once, and left for the worker to send" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, std.sys.MemFs, http.Client.Stub(.empty()), Site(jugularr.fixtures.settings()) } {
+        services()
+        assert post("/request/show/5908", "season=1").status == 303
+        assert get("/title/1").body_text()?.contains("not out yet")
+        let page = get("/title/1/releases?item=2&wide=1").body_text()?
+        assert page.contains("another episode") && page.contains("&lt;script&gt;alert(1)") && !page.contains("<script>alert")
+
+        assert post("/title/1/grab", "item=2&guid=abc123&name=Man.with.a.Camera.S01E07").status == 303
+        // The button pressed twice.
+        assert post("/title/1/grab", "item=2&guid=abc123&name=Man.with.a.Camera.S01E07").status == 409
+        assert post("/title/1/remove", "").status == 409
+        let db = jugularr.store.open("jugularr.db")?
+        defer bsqlite.Database.close(move db)
+        let open = jugularr.store.open_downloads(mut db)?
+        assert open.len() == 1 && open[0].by_hand && open[0].job_id.is_none()
+        assert [i.state for i in jugularr.store.title_items(mut db, 1)?] == [.Waiting, .Grabbed]
+    }
+}
+
+test "nonsense gets an answer, and other sites get none of it" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, std.sys.MemFs, http.Client.Stub(.empty()), Site(jugularr.fixtures.settings()) } {
+        services()
+        assert post("/request/movie/28966", "").status == 303
+        for path in ["/nope", "/title/2", "/title/0", "/title/x", "/title/-1", "/title/99999999999999999999", "/title/1/releases", "/title/1/releases?item=9", "/title/1/releases?season=9"] {
+            assert get(path).status == 404
+        }
+        for (path, fields, status) in [
+            ("/request/show/5908", "", 400u16), ("/request/show/5908", "season=x", 400), ("/request/show/5908", "season=1&season=9", 400)
+            ("/title/1/grab", "item=1&guid=../x&name=n", 400), ("/title/1/grab", "item=1&guid=abc", 400), ("/title/1/grab", "item=7&guid=abc&name=n", 404)
+            ("/title/1/grab", "%ff=%ff&item=1", 400)
+        ] { assert post(path, fields).status == status }
+
+        for origin in ["http://evil.example", "null", "http://tv.lan:7979.evil.example", "http://tv.lan"] {
+            assert http.call_req(http.TestReq.post("/title/1/remove").host("tv.lan:7979").header("Origin", origin)).status == 403
+        }
+        assert get("/title/1/remove").status == 404
+        assert get("/title/1").status == 200
+        assert get("/").header("content-security-policy").is_some()
+        assert get("/style.css").content_type() == .Some("text/css; charset=utf-8")
+    }
+}
+
+test "trouble with a service is on the page, without its key" {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, std.sys.MemFs, http.Client.Stub(.empty()), Site(jugularr.fixtures.settings()) } {
+        http.ClientStubCtrl.on(.Get, .Any, 401, "")
+        let page = get("/search?q=wings")
+        assert page.status == 502 && page.body_text()?.contains("TMDB refused the key")
+        let db = jugularr.store.open("jugularr.db")?
+        defer bsqlite.Database.close(move db)
+        jugularr.store.note_trouble(mut db, "SABnzbd", "SABnzbd can't be reached: connection failed", 0)?
+        let home = get("/").body_text()?
+        assert home.contains("SABnzbd can't be reached") || home.contains("SABnzbd can&#39;t be reached")
+        assert !home.contains("secret")
+    }
+}

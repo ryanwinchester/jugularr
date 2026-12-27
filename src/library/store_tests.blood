@@ -3,14 +3,14 @@ namespace jugularr.store
 priv fn wings() -> jugularr.Title {
     jugularr.Title {
         kind: .Movie, tmdb_id: 28966, imdb_id: .Some("tt0018578"), tvdb_id: .None, name: "Wings",
-        aliases: ["Wings: Part One", "Quote \" and 'quote'"], year: .Some(1927), language: "en",
+        aliases: ["Wings: Part One", "Quote \" and 'quote'"], year: .Some(1927), language: "en", poster: .None,
     }
 }
 
 priv fn camera() -> jugularr.Title {
     jugularr.Title {
         kind: .Show, tmdb_id: 5908, imdb_id: .None, tvdb_id: .Some(77424), name: "Man with a Camera",
-        aliases: [], year: .None, language: "en",
+        aliases: [], year: .None, language: "en", poster: .None,
     }
 }
 
@@ -89,7 +89,7 @@ test "a season pack claims all its episodes, and returns those it lacked" {
         let (show, ids) = wanted_season(mut db, 3)?
         let download = start_download(mut db, show, ids, "guid-1", "Man.with.a.Camera.S02", 10)?
         assert due(mut db, 100)?.is_empty()
-        assert open_downloads(mut db)? == [Download { id: download, title_id: show, guid: "guid-1", name: "Man.with.a.Camera.S02", job_id: .None, started_at: 10 }]
+        assert open_downloads(mut db)? == [Download { id: download, title_id: show, guid: "guid-1", name: "Man.with.a.Camera.S02", job_id: .None, started_at: 10, by_hand: false, percent: 0 }]
         set_job(mut db, download, "job-1")?
         assert open_downloads(mut db)?[0].job_id == .Some("job-1")
 
@@ -242,9 +242,70 @@ test "a database from before shows is upgraded in place" {
         defer bsqlite.Database.close(move db)
         let _ = db.exec(MIGRATIONS[0])?
         let _ = db.exec("PRAGMA user_version = 1")?
-        let id = save_title(mut db, wings())?
+        let _ = db.exec("""
+            INSERT INTO title (id, kind, tmdb_id, imdb_id, name, aliases, year, language)
+            VALUES (1, 'movie', 28966, 'tt0018578', 'Wings', '["Wings: Part One"]', 1927, 'en')
+        """)?
         prepare(mut db)?
-        assert title(mut db, id)? == .Some(wings())
-        assert requested_seasons(mut db, id)? == Seasons { all: false, numbers: [] }
+        assert title(mut db, 1)? == .Some(jugularr.Title { aliases: ["Wings: Part One"], ..wings() })
+        assert requested_seasons(mut db, 1)? == Seasons { all: false, numbers: [] }
+    }
+}
+
+test "trying again forgets the waiting and the failures, not the history" {
+    provide { std.sys.MemFs } {
+        let db = memory()?
+        defer bsqlite.Database.close(move db)
+        let (show, ids) = wanted_season(mut db, 1)?
+        let download = start_download(mut db, show, ids, "guid-1", "E01", 10)?
+        fail_download(mut db, download, "broken")?
+        put_off(mut db, season(mut db, show, 2)?[0], 1_800_000_000)?
+        assert due(mut db, 1_800_000_000)?.is_empty()
+        retry(mut db, show)?
+        assert due(mut db, 1_800_000_000)?.len() == 1
+        assert tried(mut db, show)?.is_empty() && failures(mut db, ids[0])? == 0
+        assert attempts(mut db, show)? == [Attempt { name: "E01", state: .Failed { reason: "broken" }, started_at: 10 }]
+    }
+}
+
+test "a title is removed unless something is downloading, and then can't be claimed" {
+    provide { std.sys.MemFs } {
+        let db = memory()?
+        defer bsqlite.Database.close(move db)
+        let (show, ids) = wanted_season(mut db, 2)?
+        let download = start_download(mut db, show, [ids[0]], "guid-1", "E01", 10)?
+        assert !forget_title(mut db, show)?
+        finish_download(mut db, download, [(ids[0], "/media/1.mkv")])?
+        assert forget_title(mut db, show)?
+        assert title(mut db, show)?.is_none() && attempts(mut db, show)?.is_empty()
+        let claimed = try { let _ = start_download(mut db, show, [ids[1]], "guid-2", "E02", 10)?; true } catch { Taken {} => false, _ => ? }
+        assert !claimed
+    }
+}
+
+test "by hand something can be had before its date" {
+    provide { std.sys.MemFs } {
+        let db = memory()?
+        defer bsqlite.Database.close(move db)
+        let id = save_title(mut db, wings())?
+        let item = save_item(mut db, id, 0, 0, "Wings", 155, .None)?
+        let automatic = try { let _ = start_download(mut db, id, [item], "a", "a", 10)?; true } catch { Taken {} => false, _ => ? }
+        assert !automatic
+        let download = start_download(mut db, id, [item], "b", "b", 10, true)?
+        fail_download(mut db, download, "broken")?
+        // There is still no date to start looking from.
+        assert title_items(mut db, id)?[0].state is .Waiting
+    }
+}
+
+test "trouble keeps the time it began until it ends" {
+    provide { std.sys.MemFs } {
+        let db = memory()?
+        defer bsqlite.Database.close(move db)
+        note_trouble(mut db, "SABnzbd", "down", 10)?
+        note_trouble(mut db, "SABnzbd", "still down", 20)?
+        assert troubles(mut db)? == [Trouble { service: "SABnzbd", detail: "still down", since: 10 }]
+        clear_trouble(mut db, "SABnzbd")?
+        assert troubles(mut db)?.is_empty()
     }
 }

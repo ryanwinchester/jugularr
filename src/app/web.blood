@@ -1,0 +1,249 @@
+/// The web page: which address does what.
+namespace jugularr.web
+
+/// A page that says what went wrong instead.
+priv struct Halt { status: u16, why: str }
+
+/// Answers requests one at a time. It only reads and writes the database; whatever has to be sent to
+/// SABnzbd is left to the worker, so that nothing is sent twice.
+pub layer Site(s: jugularr.settings.Settings): http.App needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Random } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", 0)?
+        b.add(.Get, "/search", 1)?
+        b.add(.Get, "/show/{id}", 2)?
+        b.add(.Get, "/title/{id}", 3)?
+        b.add(.Get, "/title/{id}/releases", 4)?
+        b.add(.Post, "/request/movie/{id}", 5)?
+        b.add(.Post, "/request/show/{id}", 6)?
+        b.add(.Post, "/title/{id}/retry", 7)?
+        b.add(.Post, "/title/{id}/remove", 8)?
+        b.add(.Post, "/title/{id}/grab", 9)?
+        b.add(.Get, "/style.css", 10)?
+        b.add(.Get, "/app.js", 11)?
+        b.add(.Get, "/icon.svg", 12)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let reply = if http.unmatched_response(req) is .Some(_) { shown(404, "Oops", "", jugularr.pages.problem("There is no such page.")) }
+            else if req.method() is .Post && !from_our_page(req) { shown(403, "Oops", "", jugularr.pages.problem("That request came from another site.")) }
+            else {
+                try { answer(s, req)? } catch { Halt { status, why } => shown(status, "Oops", "", jugularr.pages.problem(why)) }
+            }
+        guarded(move reply)
+    }
+}
+
+priv fn answer(s: jugularr.settings.Settings, req: http.Request) -> http.Response needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { Halt } {
+    match req.route_id() {
+        1 => search(s, field(query(req), "q").trim())?
+        2 => choose_seasons(s, id_in(req)?)?
+        3 => title(s, id_in(req)?.to_i64())?
+        4 => releases(s, id_in(req)?.to_i64(), query(req))?
+        5 => request_movie(s, id_in(req)?)?
+        6 => request_show(s, id_in(req)?, form(req)?)?
+        7 => retry(s, id_in(req)?.to_i64())?
+        8 => remove(s, id_in(req)?.to_i64())?
+        9 => grab(s, id_in(req)?.to_i64(), form(req)?)?
+        10 => file(jugularr.assets.STYLE, "text/css; charset=utf-8")
+        11 => file(jugularr.assets.SCRIPT, "text/javascript; charset=utf-8")
+        12 => file(jugularr.assets.ICON, "image/svg+xml")
+        _ => home(s)?
+    }
+}
+
+priv fn home(s: jugularr.settings.Settings) -> http.Response needs { std.sys.Clock, std.sys.Fs, std.sys.Random } fails { Halt } {
+    let db = open(s)?
+    defer bsqlite.Database.close(move db)
+    let (titles, troubles) = need(try { (jugularr.store.overview(mut db)?, jugularr.store.troubles(mut db)?) }, 500)?
+    live("Your titles", jugularr.pages.home(titles, troubles, now()))
+}
+
+priv fn search(s: jugularr.settings.Settings, words: str) -> http.Response needs { http.Client, std.sys.Fs, std.sys.Random } fails { Halt } {
+    if words.is_empty() { return see("/") }
+    let hits = need(try { jugularr.tmdb.search(s, words)? }, 502)?
+    let db = open(s)?
+    defer bsqlite.Database.close(move db)
+    let found: Vec<jugularr.pages.Found> = []
+    for hit in hits {
+        let title_id = need(try { jugularr.store.find_title(mut db, hit.kind, hit.id)? }, 500)?
+        found.push(jugularr.pages.Found { hit: hit.clone(), title_id })
+    }
+    shown(200, words, words, jugularr.pages.results(words, found))
+}
+
+priv fn choose_seasons(s: jugularr.settings.Settings, tmdb_id: u64) -> http.Response needs { http.Client, std.sys.Fs, std.sys.Random } fails { Halt } {
+    let show = need(try { jugularr.tmdb.show(s, tmdb_id)? }, 502)?
+    let db = open(s)?
+    defer bsqlite.Database.close(move db)
+    let asked = need(try {
+        match jugularr.store.find_title(mut db, .Show, tmdb_id)? {
+            .Some(id) => jugularr.store.requested_seasons(mut db, id)?
+            .None => jugularr.store.Seasons { all: false, numbers: [] }
+        }
+    }, 500)?
+    shown(200, show.name, "", jugularr.pages.seasons(show, asked))
+}
+
+priv fn request_movie(s: jugularr.settings.Settings, tmdb_id: u64) -> http.Response needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { Halt } {
+    let details = need(try { jugularr.refresh.fetch_movie(s, tmdb_id)? }, 502)?
+    add(s, details, jugularr.store.Seasons { all: false, numbers: [] })?
+}
+
+priv fn request_show(s: jugularr.settings.Settings, tmdb_id: u64, fields: Vec<(str, str)>) -> http.Response needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { Halt } {
+    let wanted = jugularr.store.Seasons { all: !field(fields, "all").is_empty(), numbers: [] }
+    for (key, value) in fields {
+        if key == "season" { wanted.numbers.push(std.num.parse_u64(value) ?? fail Halt { status: 400, why: "That isn't a season." }) }
+    }
+    if !wanted.all && wanted.numbers.is_empty() { fail Halt { status: 400, why: "Tick at least one season first." } }
+    let details = need(try { jugularr.refresh.fetch_show(s, tmdb_id, wanted)? }, 502)?
+    if details.missing(wanted) is .Some(n) { fail Halt { status: 400, why: "${details.title.name} has no season $n." } }
+    add(s, details, wanted)?
+}
+
+priv fn add(s: jugularr.settings.Settings, details: jugularr.refresh.Details, wanted: jugularr.store.Seasons) -> http.Response needs { std.sys.Clock, std.sys.Fs, std.sys.Random } fails { Halt } {
+    let db = open(s)?
+    defer bsqlite.Database.close(move db)
+    let id = need(try { jugularr.refresh.add(mut db, details, wanted, std.sys.Clock.wall())? }, 500)?
+    see("/title/$id")
+}
+
+priv fn title(s: jugularr.settings.Settings, id: i64) -> http.Response needs { std.sys.Clock, std.sys.Fs, std.sys.Random } fails { Halt } {
+    let db = open(s)?
+    defer bsqlite.Database.close(move db)
+    let found = need(try { jugularr.store.progress(mut db, id)? }, 500)?
+    let .Some(p) = found else { return shown(404, "Oops", "", jugularr.pages.problem("That title isn't here. It may have been removed.")) }
+    let (items, attempts, troubles) = need(try {
+        (jugularr.store.title_items(mut db, id)?, jugularr.store.attempts(mut db, id)?, jugularr.store.troubles(mut db)?)
+    }, 500)?
+    live(p.title.name, jugularr.pages.title(p, items, attempts, troubles, now()))
+}
+
+priv fn retry(s: jugularr.settings.Settings, id: i64) -> http.Response needs { std.sys.Fs, std.sys.Random } fails { Halt } {
+    let db = open(s)?
+    defer bsqlite.Database.close(move db)
+    need(try { jugularr.store.retry(mut db, id)? }, 500)?
+    see("/title/$id")
+}
+
+priv fn remove(s: jugularr.settings.Settings, id: i64) -> http.Response needs { std.sys.Fs, std.sys.Random } fails { Halt } {
+    let db = open(s)?
+    defer bsqlite.Database.close(move db)
+    let gone = need(try { jugularr.store.forget_title(mut db, id)? || jugularr.store.title(mut db, id)?.is_none() }, 500)?
+    if !gone { fail Halt { status: 409, why: "It is being downloaded. Remove it when that's done." } }
+    see("/")
+}
+
+/// What a form or link says to pick a release for, and the season it is in.
+priv struct Aim { title: jugularr.Title, choice: jugularr.pipeline.Choice, season: Vec<jugularr.store.Item> }
+
+priv fn aim(mut db: bsqlite.Database, id: i64, fields: Vec<(str, str)>) -> Aim needs { std.sys.Fs } fails { Halt } {
+    let gone = "That title or episode isn't here. It may have been removed."
+    let found = need(try { jugularr.store.title(mut db, id)? }, 500)?
+    let .Some(title) = found else { fail Halt { status: 404, why: gone } }
+    if !field(fields, "season").is_empty() {
+        let number = std.num.parse_u64(field(fields, "season")) ?? fail Halt { status: 400, why: "That isn't a season." }
+        let season = need(try { jugularr.store.season(mut db, id, number)? }, 500)?
+        if season.is_empty() { fail Halt { status: 404, why: gone } }
+        return Aim { title, choice: .Season { number }, season }
+    }
+    let item_id = std.num.parse_i64(field(fields, "item")) ?? 0
+    let items = need(try { jugularr.store.title_items(mut db, id)? }, 500)?
+    let .Some(item) = items.find({ i => i.id == item_id }) else { fail Halt { status: 404, why: gone } }
+    items.retain({ i => i.season == item.season })
+    Aim { title, choice: .Item { item }, season: items }
+}
+
+priv fn releases(s: jugularr.settings.Settings, id: i64, fields: Vec<(str, str)>) -> http.Response needs { http.Client, std.sys.Fs, std.sys.Random } fails { Halt } {
+    let db = open(s)?
+    defer bsqlite.Database.close(move db)
+    let a = aim(mut db, id, fields)?
+    let tried = need(try { jugularr.store.tried(mut db, id)? }, 500)?
+    let widely = !field(fields, "wide").is_empty()
+    let judged = need(try { jugularr.pipeline.releases(s, a.title, a.choice, a.season, widely, jugularr.rank.Profile.default())? }, 502)?
+    let picking = match a.choice {
+        .Season { number } => {
+            // The answer for a season is mostly its single episodes.
+            judged.retain({ j => !(j.refusal is .Some(.Episode)) })
+            jugularr.pages.Picking { title_id: id, what: "${a.title.name}, season $number", field: "season", value: number.to_i64(), wider: false }
+        }
+        .Item { item } => jugularr.pages.Picking {
+            title_id: id, field: "item", value: item.id, wider: a.title.kind is .Show && !widely,
+            what: if a.title.kind is .Movie { a.title.name.clone() } else { "${a.title.name}, season ${item.season}, episode ${item.episode}" },
+        }
+    }
+    shown(200, picking.what, "", jugularr.pages.releases(picking, judged, tried))
+}
+
+/// Claims what the release is for. The worker sends it on.
+priv fn grab(s: jugularr.settings.Settings, id: i64, fields: Vec<(str, str)>) -> http.Response needs { std.sys.Clock, std.sys.Fs, std.sys.Random } fails { Halt } {
+    let guid = field(fields, "guid")
+    let name = field(fields, "name")
+    if name.is_empty() || !jugularr.nzbgeek.is_id(guid) { fail Halt { status: 400, why: "That isn't a release." } }
+    let db = open(s)?
+    defer bsqlite.Database.close(move db)
+    let a = aim(mut db, id, fields)?
+    let ids: Vec<i64> = match a.choice {
+        .Item { item } => [item.id]
+        .Season { .. } => [i.id for i in a.season if i.state is .Wanted | .Waiting]
+    }
+    if ids.is_empty() { fail Halt { status: 409, why: TAKEN.clone() } }
+    let _ = try { jugularr.store.start_download(mut db, id, ids, guid, name, now(), true)? } catch {
+        jugularr.store.Taken {} => fail Halt { status: 409, why: TAKEN.clone() }
+        e => fail Halt { status: 500, why: "$e" }
+    }
+    see("/title/$id")
+}
+
+priv const TAKEN: str = "It is already being downloaded, or in the library."
+
+/// Unwraps a result, or shows its error with this status.
+priv fn need<T, E: std.Show>(move result: std.Result<T, E>, status: u16) -> T fails { Halt } {
+    match result { .Ok(value) => value, .Err(e) => fail Halt { status, why: "$e" } }
+}
+
+/// Opened for each request, so that no transaction outlives one.
+priv fn open(s: jugularr.settings.Settings) -> bsqlite.Database needs { std.sys.Fs, std.sys.Random } fails { Halt } {
+    try { jugularr.store.open(s.database)? } catch { _ => fail Halt { status: 500, why: "The database can't be opened right now." } }
+}
+
+priv fn now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+/// The number in the address. Ids are never larger than a database can hold.
+priv fn id_in(req: http.Request) -> u64 fails { Halt } {
+    let id = std.num.parse_u64(req.param(0) ?? "") ?? 0
+    if id == 0 || id > 9_223_372_036_854_775_807 { fail Halt { status: 404, why: "There is no such page." } }
+    id
+}
+
+priv fn query(req: http.Request) -> Vec<(str, str)> { http.Form.parse(std.text.from_utf8_lossy(req.query())) }
+
+priv fn form(req: http.Request) -> Vec<(str, str)> fails { Halt } {
+    http.Form.parse(std.text.from_utf8_slice(req.body_bytes()) ?? fail Halt { status: 400, why: "That form isn't text." })
+}
+
+priv fn field(fields: Vec<(str, str)>, name: str) -> str { http.Form.get_cloned(fields, name) ?? "" }
+
+/// Browsers say which site a form was on. Without this, any page someone visits could ask for things
+/// here, since there is nobody to log in as.
+priv fn from_our_page(req: http.Request) -> bool {
+    let origin = req.header("origin") ?? return true
+    let host = req.header("host") ?? return false
+    origin == "http://$host" || origin == "https://$host"
+}
+
+priv fn shown(status: u16, title: str, words: str, body: html.Html) -> http.Response {
+    http.Response.html(status, jugularr.pages.frame(title, words, false, body))
+}
+
+priv fn live(title: str, body: html.Html) -> http.Response { http.Response.html(200, jugularr.pages.frame(title, "", true, body)) }
+
+/// Sends the browser on after a form, so that reloading doesn't send it again.
+priv fn see(path: str) -> http.Response { http.Response.empty(303).with_header("Location", path) }
+
+priv fn file(text: str, kind: str) -> http.Response { http.Response.text(200, text.clone()).with_content_type(kind).with_header("Cache-Control", "no-cache") }
+
+priv fn guarded(move reply: http.Response) -> http.Response {
+    reply.with_header("Content-Security-Policy", "default-src 'none'; img-src 'self' https://image.tmdb.org; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+        .with_header("Referrer-Policy", "same-origin")
+        .with_header("X-Content-Type-Options", "nosniff")
+}

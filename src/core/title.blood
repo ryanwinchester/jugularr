@@ -12,6 +12,8 @@ pub struct Title {
     pub aliases: Vec<str>,
     pub year: Option<u64>,
     pub language: str,
+    /// A path under `https://image.tmdb.org/t/p/<size>`.
+    pub poster: Option<str>,
 }
 
 @derive(Eq, std.Show, Copy)

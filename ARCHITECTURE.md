@@ -1,6 +1,6 @@
 # Architecture
 
-One program. `jugularr run` loops: it settles open downloads, looks up titles whose turn it is on TMDB, searches for what is due, and sleeps. The other commands read or add to the same SQLite database.
+One program. `jugularr run` is a worker and a web page side by side. The worker loops: it settles open downloads, looks up titles whose turn it is on TMDB, searches for what is due, and sleeps. The page and the other commands read or add to the same SQLite database.
 
 ## Layers
 
@@ -15,7 +15,7 @@ core  <  clients  <  library  <  app
 | `src/core/` | What needs no other program: `Title`, the release-name parser, the ranking, and settings |
 | `src/clients/` | One file per service, and `api.blood`, which turns every failure into an error without keys |
 | `src/library/` | `store.blood`, the database, and `files.blood`, the library on disk |
-| `src/app/` | `pipeline.blood`, which moves items along, `refresh.blood`, which keeps up with TMDB, and the commands |
+| `src/app/` | `pipeline.blood`, which moves items along, `refresh.blood`, which keeps up with TMDB, the commands, and the web page: `web.blood` (addresses), `pages.blood` (HTML) and `assets.blood` (style, script and icon) |
 
 `blood check` lets a layer use a later one, so `scripts/check` looks at the order itself. Tests sit beside what they test as `*_tests.blood`; they are a batch of their own, may use any layer, and share `src/fixtures.blood`.
 
@@ -50,6 +50,15 @@ waiting for release → wanted → grabbed → downloading → importing → in 
 - A movie release must name its year, because remakes share titles.
 
 Refused releases keep their reason, so they can still be picked by hand.
+
+### The web page
+
+- Plain HTML made on the server. The script only keeps the page up to date; everything works without it.
+- **Only the worker talks to SABnzbd.** Picking a release saves a download, which the worker sends within seconds. If both sent, a release could go twice.
+- What keeps the worker from its work, such as SABnzbd being down or a refused key, is saved as *trouble* and shown on the page until it is over.
+- "Search again now" gives failed releases another chance. "Remove" forgets a title but leaves its files.
+- There are no accounts, so forms sent from other sites are refused by their `Origin`. Names from outside are escaped by `pkg/html`, and the page may only load its own script.
+- If the worker or the page ends, so does the other, and the process with them.
 
 ### Library layout
 

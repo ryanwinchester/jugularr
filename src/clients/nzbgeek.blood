@@ -136,6 +136,9 @@ priv fn attribute(token: xml.Token, buf: [u8], name: str) -> str {
     match token.attr(buf, name) { .Some(a) => a.value(buf), .None => "" }
 }
 
+/// Whether this can be the id of a release.
+pub fn is_id(guid: str) -> bool { !guid.is_empty() && id_of(guid) == guid }
+
 /// The id at the end of `https://nzbgeek.info/geekseek.php?guid=0123abcd`. It goes into a URL and
 /// the database, so anything but letters, digits and dashes is refused.
 priv fn id_of(guid: str) -> str {

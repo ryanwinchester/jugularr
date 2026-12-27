@@ -2,7 +2,7 @@ namespace jugularr.library
 
 priv fn movie(name: str) -> jugularr.Title {
     jugularr.Title {
-        kind: .Movie, tmdb_id: 7, imdb_id: .None, tvdb_id: .None, name: name.clone(), aliases: [], year: .Some(1927), language: "en",
+        kind: .Movie, tmdb_id: 7, imdb_id: .None, tvdb_id: .None, name: name.clone(), aliases: [], year: .Some(1927), language: "en", poster: .None,
     }
 }
 

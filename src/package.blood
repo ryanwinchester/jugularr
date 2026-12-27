@@ -6,6 +6,7 @@ Package {
         Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "html", source: .Blood, caps: [] }
         Dep { name: "xml", source: .Blood }
     ]
     /// Each layer may use only itself and those above it in this list. `scripts/check` makes sure.

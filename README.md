@@ -9,7 +9,7 @@ One app in place of Seerr, Sonarr, Radarr and Prowlarr, written in [Blood](https
 </div>
 
 > [!WARNING]
-> Early and unfinished. Movies and shows work from the command line; the web page doesn't exist yet. See the [plan](docs/plan.md).
+> Early and unfinished. It has been tested with stand-ins for TMDB and Usenet, not yet with the real ones. See the [plan](docs/plan.md).
 
 Request a movie or show, and jugularr finds a release on NZBGeek, has SABnzbd download it, and files it where Jellyfin finds it.
 
@@ -29,15 +29,22 @@ blood build jugularr.main -o jugularr
 ## Use
 
 ```sh
+./jugularr run
+```
+
+Then open http://localhost:7979 to search, ask for things and see how they are doing. `PORT` changes the address. `run` also does the searching, downloading and importing, so leave it on.
+
+The same from the command line:
+
+```sh
 ./jugularr search wings          # find a title and its id
 ./jugularr request movie 28966   # add a movie
 ./jugularr request show 5908     # add a show, with the seasons still to come
 ./jugularr request show 5908 2   # or only some seasons
-./jugularr run                   # search, download and import until stopped
 ./jugularr status                # see how each request is doing
 ```
 
-There are no user accounts, so keep it on a private network.
+There are no user accounts: anyone who can reach the port can use it. Keep it on a private network.
 
 ## Work on it
 

@@ -9,13 +9,27 @@ How the app is built and works is in [ARCHITECTURE.md](../ARCHITECTURE.md).
 | Step | Done when | State |
 |---|---|---|
 | 1. Release parser and ranking | It passes a large table of real release names | Done |
-| 2. Config, database and API clients | Each client passes stubbed tests and one live call | Written; NZBGeek works for real, TMDB still needs a token |
+| 2. Config, database and API clients | Each client passes stubbed tests and one live call | Written; NZBGeek works for real, TMDB waits for a token (see below) |
 | 3. One movie from the command line | It appears in Jellyfin, even if the app is killed midway | Done with stand-ins for TMDB, NZBGeek and Usenet; not yet with the real ones |
 | 4. TV | Single episodes, season packs and newly aired episodes work | Done with the same stand-ins; not yet with the real ones |
-| 5. Web UI | You can search, request, see status, retry and pick a release by hand | |
+| 5. Web UI | You can search, request, see status, retry and pick a release by hand | Done with the same stand-ins |
 | 6. Migration | The Sonarr and Radarr libraries are imported and nothing downloads twice | |
 
 The app uses its own SABnzbd category, so it can run beside the current stack until step 6.
+
+## Unfinished: trying it with real accounts
+
+Put off on 2026-12-27; development goes on with stand-ins. Until these are done, nothing has been downloaded for real, and titles can't be searched for.
+
+- [x] NZBGeek: paid plan, and `NZBGEEK_KEY` in `.envrc`
+- [ ] TMDB: a free account, then `TMDB_TOKEN`. It is the long "API Read Access Token" under Settings > API, not the short key.
+- [ ] SABnzbd: a category called `jugularr`, then `SABNZBD_URL` and `SABNZBD_KEY`
+- [ ] Jellyfin: `JELLYFIN_URL` and `JELLYFIN_KEY`
+- [ ] The library folders: `MOVIES_DIR` and `SHOWS_DIR`
+- [ ] `jugularr check` passes
+- [ ] One movie and one show arrive in Jellyfin
+- [ ] See how often TMDB numbers episodes differently from release names. The Office, season 4, is a likely case.
+- [ ] See that posters load on the web page
 
 ## Scope
 
@@ -23,24 +37,22 @@ For one household on a private network, with no user accounts. It runs in Docker
 
 Not in the first version: anime numbering, daily shows, torrents, more than one indexer, automatic quality upgrades.
 
-## Still to design in
-
-- The web server and the worker live and die together, under `std.tasks` `all { }` (step 5).
-
 ## Risks
 
 - **Blood's TLS is unaudited**, and the TMDB and NZBGeek keys pass through it. Accepted for home use. All requests go through the `http.Client` service, so the transport can be swapped.
-- **Episode numbering.** TMDB sometimes numbers episodes differently from release names, which follow TVDB or the original broadcast. Picking a release by hand is the fallback.
+- **Episode numbering.** TMDB sometimes numbers episodes differently from release names, which follow TVDB or the original broadcast. A release picked by hand for an episode is filed as that episode, whatever its name says.
 - **Size limits are estimates.** A two-hour 1080p movie must be roughly 0.7–19 GB. Tune them against real results.
 - **Linux builds** have to happen inside a Linux container, because cross-building from macOS fails at the link step. Tried on arm64 with Ubuntu 24.04: the tests pass, and the program needs only glibc and `ca-certificates` to run.
 
 ## Known gaps
 
-- Some shows are numbered differently on TMDB and in release names, for example when a double episode counts as one or two. Nothing corrects for that yet, so the wrong episode could be filed.
+- Some shows are numbered differently on TMDB and in release names, for example when a double episode counts as one or two. Nothing corrects for that by itself yet, so the wrong episode could be filed. What is already in the library can't be replaced from the web page either.
 - An episode whose name gives its own year instead of the show's, such as `Breaking.Bad.2010.S03E13`, is refused. There were always others.
 - Shows without a TVDB id on TMDB are searched for by name, which has not been tried.
 - Files in a pack named by episode only, such as `E03.mkv` or `203.mkv`, are not recognised. Those episodes are then looked for one by one.
 - SABnzbd is asked for its last 500 jobs. If more than that finish while jugularr is off, the rest look lost and are downloaded again.
+- The web page answers one request at a time, so it waits while TMDB or NZBGeek is slow to answer another.
+- A web site that points its own name at this machine's address (DNS rebinding) could use the page from the browser of someone at home. Forms from other sites are refused, but this isn't caught.
 - What a finished download holds besides the film, such as a sample, stays in SABnzbd's folder.
 - Subtitles that come as separate files aren't imported.
 
@@ -73,3 +85,11 @@ The same setup as step 3, with a show: a season pack that lacked an episode, tha
 The clock was then moved on: the last episode aired and a new season appeared on TMDB. Both were found and filed without asking again.
 
 That showed one fault, now fixed: SABnzbd reports a job as completed a moment before it says where the files are.
+
+## How step 5 was tested
+
+The same stand-ins, with the page used over HTTP and in a headless browser: every page in light, dark and at phone width, and the page keeping itself up to date during a download.
+
+Then the page was loaded and asked for things as fast as it would go, about 2,600 requests, while the app was killed at random moments. Everything arrived whole and no release was fetched twice. A few requests failed, which led to a fault: on a brand new database the page and the worker could both try to create the tables. After the fix, 196,000 loads over 40 new databases had no errors.
+
+With 1,000 shows of 40 episodes, the front page takes 50 ms.

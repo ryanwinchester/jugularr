@@ -9,6 +9,8 @@ pub struct Settings {
     @config.Config(key: "SABNZBD_KEY") pub sabnzbd_key: std.Redacted<str>,
     @config.Config(key: "JELLYFIN_URL") pub jellyfin_url: str,
     @config.Config(key: "JELLYFIN_KEY") pub jellyfin_key: std.Redacted<str>,
+    /// Where the web page is, on every address of this machine.
+    @config.Config(key: "PORT") pub port: u16 = 7979,
     @config.Config(key: "DATABASE") pub database: str = "jugularr.db",
     @config.Config(key: "MOVIES_DIR") pub movies_dir: str,
     @config.Config(key: "SHOWS_DIR") pub shows_dir: str,
@@ -20,9 +22,9 @@ pub struct Settings {
     @config.Config(key: "DOWNLOADS_DIR") pub downloads_dir: Option<str>,
 }
 
-pub const KEYS: [str; 13] = [
+pub const KEYS: [str; 14] = [
     "TMDB_TOKEN", "NZBGEEK_KEY", "SABNZBD_URL", "SABNZBD_KEY", "JELLYFIN_URL", "JELLYFIN_KEY",
-    "DATABASE", "MOVIES_DIR", "SHOWS_DIR", "JELLYFIN_MOVIES_DIR", "JELLYFIN_SHOWS_DIR", "SABNZBD_DOWNLOADS_DIR", "DOWNLOADS_DIR",
+    "PORT", "DATABASE", "MOVIES_DIR", "SHOWS_DIR", "JELLYFIN_MOVIES_DIR", "JELLYFIN_SHOWS_DIR", "SABNZBD_DOWNLOADS_DIR", "DOWNLOADS_DIR",
 ]
 
 /// What is wrong with the settings, one line each. Never quotes a value, which might be a key.

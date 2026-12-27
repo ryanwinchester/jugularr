@@ -7,7 +7,7 @@ usage: jugularr check                        try every service and folder in .en
        jugularr request movie ID             add a movie to look for
        jugularr request show ID [SEASON...]  add seasons of a show, or all of them and those to come
        jugularr status                       show how every request is doing
-       jugularr run                          search, download and import until stopped
+       jugularr run                          do it all, with a web page, until stopped
 
 """
 
@@ -15,7 +15,7 @@ pub fn main() -> u8 {
     // The addresses all come from our own code or .env, and SABnzbd and Jellyfin are usually on the
     // home network without HTTPS.
     let reach = http.ClientFetchConfig { allow_http: true, allow_private_ips: true }
-    provide { std.sys.Host, http.DnsLookup, http.ClientFetch(reach) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.ClientFetch(reach) } {
         try { act(std.os.args())? } catch {
             jugularr.settings.Error { problems } => {
                 for problem in problems { std.sys.Stdio.eprintln(problem) }
@@ -27,7 +27,7 @@ pub fn main() -> u8 {
 }
 
 /// Carries out one command and returns the exit status.
-priv fn act(args: Vec<str>) -> u8 needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { jugularr.settings.Error, jugularr.commands.Stopped } {
+priv fn act(args: Vec<str>) -> u8 needs { http.Client, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } fails { jugularr.settings.Error, jugularr.commands.Stopped } {
     let command = if args.is_empty() { "" } else { args[0].clone() }
     // The id, and after it seasons.
     let numbers: Vec<u64> = []
@@ -50,10 +50,8 @@ priv fn act(args: Vec<str>) -> u8 needs { http.Client, std.sys.Clock, std.sys.En
         jugularr.commands.search(s, std.text.join(args.slice(1, args.len()), " "))?
         return 0
     }
-    let db = try { jugularr.store.open(s.database)? } catch {
-        std.os.Errno { .. } => fail jugularr.commands.Stopped { why: "can't open the database at ${s.database}" }
-        e => fail jugularr.commands.Stopped { why: "database at ${s.database}: $e" }
-    }
+    if command == "run" { return run(s)? }
+    let db = open(s)?
     defer bsqlite.Database.close(move db)
     if command == "status" { jugularr.commands.status(mut db)? }
     if command == "request" {
@@ -62,15 +60,48 @@ priv fn act(args: Vec<str>) -> u8 needs { http.Client, std.sys.Clock, std.sys.En
             jugularr.commands.request_show(mut db, s, numbers[0], numbers.slice(1, numbers.len()), wall)?
         }
     }
-    if command == "run" {
-        // Two of them would send everything twice.
-        let held = try { std.sys.Fs.try_lock_path(s.database)? } catch { e => fail jugularr.commands.Stopped { why: "$e" } }
-        let .Some(lock) = held else {
-            std.sys.Stdio.eprintln("jugularr is already running on ${s.database}")
-            return 1
-        }
-        defer std.sys.Fs.Lock.release(move lock)
-        jugularr.commands.unwrap(try { jugularr.commands.run(mut db, s)? })?
-    }
     0
+}
+
+priv fn open(s: jugularr.settings.Settings) -> bsqlite.Database needs { std.sys.Fs, std.sys.Random } fails { jugularr.commands.Stopped } {
+    try { jugularr.store.open(s.database)? } catch {
+        std.os.Errno { .. } => fail jugularr.commands.Stopped { why: "can't open the database at ${s.database}" }
+        e => fail jugularr.commands.Stopped { why: "database at ${s.database}: $e" }
+    }
+}
+
+/// Runs the worker and the web page side by side. If either ends, so does the other.
+priv fn run(s: jugularr.settings.Settings) -> u8 needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } fails { jugularr.commands.Stopped } {
+    // Two of them would send everything twice.
+    let held = try { std.sys.Fs.try_lock_path(s.database)? } catch { e => fail jugularr.commands.Stopped { why: "$e" } }
+    let .Some(lock) = held else {
+        std.sys.Stdio.eprintln("jugularr is already running on ${s.database}")
+        return 1
+    }
+    defer std.sys.Fs.Lock.release(move lock)
+    // Creates or upgrades the database, before both of them open it.
+    let db = open(s)?
+    bsqlite.Database.close(move db)
+    race { work(s)?, serve(s)? }
+    0
+}
+
+priv fn work(s: jugularr.settings.Settings) needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.tasks.Tasks } fails { jugularr.commands.Stopped } {
+    let db = open(s)?
+    defer bsqlite.Database.close(move db)
+    // It is cancelled when the web page ends, which is how we are asked to stop.
+    try { jugularr.commands.work(mut db, s)? } catch { e => fail jugularr.commands.Stopped { why: "database at ${s.database}: $e" } }
+}
+
+priv fn serve(s: jugularr.settings.Settings) needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Stdio } fails { jugularr.commands.Stopped } {
+    let listener = try { http.listen_on(http.ANY_ADDR, s.port)? } catch { e => fail jugularr.commands.Stopped { why: "can't use port ${s.port}: $e" } }
+    defer { std.sys.Net.close(move listener) ?? () }
+    let signals = try { std.sys.Signals.open([.Int, .Term])? } catch { e => fail jugularr.commands.Stopped { why: "$e" } }
+    defer signals.close() ?? ()
+    std.sys.Stdio.eprintln("the web page is at http://localhost:${s.port}")
+    provide { jugularr.web.Site(s) } {
+        try { http.serve_on_signals(listener, signals, http.ServeOptions {}, { _ => .Continue })? } catch {
+            _ => fail jugularr.commands.Stopped { why: "the web page stopped unexpectedly" }
+        }
+    }
 }
