@@ -1,4 +1,4 @@
-namespace iseeblood.settings
+namespace jugularr.settings
 
 @derive(config.Config)
 pub struct Settings {
@@ -8,7 +8,7 @@ pub struct Settings {
     @config.Config(key: "SABNZBD_KEY") pub sabnzbd_key: std.Redacted<str>,
     @config.Config(key: "JELLYFIN_URL") pub jellyfin_url: str,
     @config.Config(key: "JELLYFIN_KEY") pub jellyfin_key: std.Redacted<str>,
-    @config.Config(key: "DATABASE") pub database: str = "iseeblood.db",
+    @config.Config(key: "DATABASE") pub database: str = "jugularr.db",
     @config.Config(key: "MOVIES_DIR") pub movies_dir: str,
     @config.Config(key: "SHOWS_DIR") pub shows_dir: str,
     /// One folder under its two names: SABnzbd's, and ours.

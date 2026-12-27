@@ -1,4 +1,4 @@
-namespace iseeblood.rank
+namespace jugularr.rank
 
 /// One search result from the indexer.
 @derive(Eq, Show)
@@ -31,7 +31,7 @@ pub enum Item {
 
 pub struct Profile {
     /// Acceptable resolutions, best first.
-    pub resolutions: Vec<iseeblood.release.Resolution>,
+    pub resolutions: Vec<jugularr.release.Resolution>,
     /// Dubs in this language are as welcome as the original audio.
     pub language: str,
 }
@@ -43,7 +43,7 @@ pub fn Profile.default() -> Profile {
 @derive(Eq, Show)
 pub struct Judged {
     pub candidate: Candidate,
-    pub release: iseeblood.release.Release,
+    pub release: jugularr.release.Release,
     /// Why it can't be grabbed automatically. `None` for an acceptable release.
     pub refusal: Option<Refusal>,
 }
@@ -73,7 +73,7 @@ pub fn rank(move candidates: Vec<Candidate>, wanted: Wanted, profile: Profile) -
     let accepted: Vec<Judged> = []
     let refused: Vec<Judged> = []
     for candidate in move candidates {
-        let release = iseeblood.release.parse(candidate.name)
+        let release = jugularr.release.parse(candidate.name)
         let refusal = refuse(candidate, release, wanted, profile)
         let judged = Judged { candidate, release, refusal }
         if judged.refusal.is_none() { accepted.push(judged) } else { refused.push(judged) }
@@ -84,7 +84,7 @@ pub fn rank(move candidates: Vec<Candidate>, wanted: Wanted, profile: Profile) -
 }
 
 /// The first reason not to grab a release, starting with whether it is the right thing at all.
-pub fn refuse(c: Candidate, r: iseeblood.release.Release, wanted: Wanted, profile: Profile) -> Option<Refusal> {
+pub fn refuse(c: Candidate, r: jugularr.release.Release, wanted: Wanted, profile: Profile) -> Option<Refusal> {
     let .Some(year_in_title) = match_title(r, wanted.titles) else { return .Some(.Title) }
     let year: Option<u64> = if year_in_title { .None } else { r.year }
     match (year, wanted.year) {
@@ -110,20 +110,20 @@ pub fn refuse(c: Candidate, r: iseeblood.release.Release, wanted: Wanted, profil
 
 /// Whether the release carries one of the titles, and if so whether its year is part of that title:
 /// `Space.1999.S01E01` is `Space: 1999`, not a show called Space.
-priv fn match_title(r: iseeblood.release.Release, titles: Vec<str>) -> Option<bool> {
-    let key = iseeblood.release.title_key(r.title)
+priv fn match_title(r: jugularr.release.Release, titles: Vec<str>) -> Option<bool> {
+    let key = jugularr.release.title_key(r.title)
     if key.is_empty() { return .None }
     let dated = key.clone()
     if r.year is .Some(y) { dated.push("$y") }
     for title in titles {
-        let want = iseeblood.release.title_key(title)
+        let want = jugularr.release.title_key(title)
         if want == key { return .Some(false) }
         if want == dated { return .Some(true) }
     }
     .None
 }
 
-priv fn covers(numbering: iseeblood.release.Numbering, item: Item) -> bool {
+priv fn covers(numbering: jugularr.release.Numbering, item: Item) -> bool {
     match item {
         .Movie => numbering is .None,
         .Episode { season, episode } => match numbering {
@@ -137,12 +137,12 @@ priv fn covers(numbering: iseeblood.release.Numbering, item: Item) -> bool {
     }
 }
 
-priv fn speaks(r: iseeblood.release.Release, original: str, preferred: str) -> bool {
+priv fn speaks(r: jugularr.release.Release, original: str, preferred: str) -> bool {
     r.languages.is_empty() || r.multi || r.languages.contains(original) || r.languages.contains(preferred)
 }
 
 /// Fakes are far too small for their running time, and mislabelled discs far too large.
-priv fn refuse_size(size_bytes: u64, resolution: iseeblood.release.Resolution, wanted: Wanted) -> Option<Refusal> {
+priv fn refuse_size(size_bytes: u64, resolution: jugularr.release.Resolution, wanted: Wanted) -> Option<Refusal> {
     let count = match wanted.item { .Season { episodes, .. } => episodes, .Movie | .Episode { .. } => 1 }
     let minutes = std.u64.saturating_mul(wanted.minutes, count)
     if minutes == 0 { return .None }
@@ -172,11 +172,11 @@ priv fn resolution_place(j: Judged, profile: Profile) -> u64 {
     profile.resolutions.find_index({ r => r == j.release.resolution }) ?? profile.resolutions.len()
 }
 
-priv fn dub_place(r: iseeblood.release.Release) -> u64 { if r.multi { 1 } else { 0 } }
+priv fn dub_place(r: jugularr.release.Release) -> u64 { if r.multi { 1 } else { 0 } }
 
-priv fn proper_place(r: iseeblood.release.Release) -> u64 { if r.proper { 0 } else { 1 } }
+priv fn proper_place(r: jugularr.release.Release) -> u64 { if r.proper { 0 } else { 1 } }
 
-priv fn source_place(source: iseeblood.release.Source) -> u64 {
+priv fn source_place(source: jugularr.release.Source) -> u64 {
     match source {
         .BluRay | .WebDl | .Remux => 0
         .WebRip => 1

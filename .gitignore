@@ -6,7 +6,7 @@
 *.exp
 *.o
 *.obj
-/iseeblood
+/jugularr
 .env
 *.db
 *.db-journal

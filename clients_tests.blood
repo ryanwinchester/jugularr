@@ -1,9 +1,9 @@
-namespace iseeblood.clients_tests
+namespace jugularr.clients_tests
 
-priv fn sample() -> iseeblood.settings.Settings { iseeblood.settings.sample() }
+priv fn sample() -> jugularr.settings.Settings { jugularr.settings.sample() }
 
 /// The error a call ends in, as people see it.
-priv fn shown(result: std.Result<(), iseeblood.api.Error>) -> str {
+priv fn shown(result: std.Result<(), jugularr.api.Error>) -> str {
     match result { .Ok(_) => "ok", .Err(e) => "$e" }
 }
 
@@ -27,7 +27,7 @@ test "tmdb: a search keeps movies and shows" {
             {"id": 9, "media_type": "person", "name": "Someone Wings"},
             {"id": 10, "media_type": "tv", "name": "Wings: The Series", "first_air_date": "", "poster_path": null}
         ]}"#)
-        let hits = iseeblood.tmdb.search(sample(), "wings & co")?
+        let hits = jugularr.tmdb.search(sample(), "wings & co")?
         assert hits.len() == 2
         assert hits[0].kind is .Movie && hits[0].year == .Some(1927) && hits[0].poster == .Some("/d.jpg")
         assert hits[1].kind is .Show && hits[1].title == "Wings: The Series" && hits[1].year == .None && hits[1].poster == .None
@@ -37,7 +37,7 @@ test "tmdb: a search keeps movies and shows" {
 test "tmdb: a movie, with the date it reaches homes" {
     provide { http.Client.Stub(.empty()) } {
         http.ClientStubCtrl.on_get("/3/movie/28966", 200, WINGS)
-        let m = iseeblood.tmdb.movie(sample(), 28966)?
+        let m = jugularr.tmdb.movie(sample(), 28966)?
         assert m.imdb_id == .Some("tt0018578") && m.year == .Some(1927) && m.minutes == 155
         assert m.available_on == .Some(std.time.parse_date("1927-09-18")?)
         assert m.aliases == ["Wings: Part One"]
@@ -50,10 +50,10 @@ test "tmdb: a movie with almost nothing known" {
             "release_dates": {"results": []}, "alternative_titles": {"titles": []}}"#)
         http.ClientStubCtrl.on_get("/3/movie/2", 200, r#"{"id": 2, "imdb_id": "", "title": "Old", "release_date": "1980-01-01", "runtime": null,
             "release_dates": {"results": [{"release_dates": [{"type": 5, "release_date": "2020-01-01T00:00:00.000Z"}]}]}, "alternative_titles": {"titles": []}}"#)
-        let soon = iseeblood.tmdb.movie(sample(), 1)?
+        let soon = jugularr.tmdb.movie(sample(), 1)?
         assert soon.available_on == .None && soon.year == .None && soon.imdb_id == .None
         // A reissue decades later doesn't make it unavailable until then.
-        let old = iseeblood.tmdb.movie(sample(), 2)?
+        let old = jugularr.tmdb.movie(sample(), 2)?
         assert old.available_on == .Some(std.time.parse_date("1980-04-30")?) && old.imdb_id == .None
     }
 }
@@ -66,11 +66,11 @@ test "tmdb: a show and its episodes" {
         http.ClientStubCtrl.on_get("/3/tv/5908/season/2", 200, r#"{"episodes": [
             {"episode_number": 1, "name": "The Killer", "air_date": "1959-10-19", "runtime": 25},
             {"episode_number": 2, "name": null, "air_date": null, "runtime": null}]}"#)
-        let show = iseeblood.tmdb.show(sample(), 5908)?
+        let show = jugularr.tmdb.show(sample(), 5908)?
         assert show.tvdb_id == .Some(77424) && show.seasons == [0, 1, 2] && show.year == .Some(1958)
-        let episodes = iseeblood.tmdb.episodes(sample(), 5908, 2)?
+        let episodes = jugularr.tmdb.episodes(sample(), 5908, 2)?
         assert episodes[0].name == "The Killer" && episodes[0].airs_on.is_some()
-        assert episodes[1] == iseeblood.tmdb.Episode { season: 2, number: 2, name: "", airs_on: .None, minutes: 0 }
+        assert episodes[1] == jugularr.tmdb.Episode { season: 2, number: 2, name: "", airs_on: .None, minutes: 0 }
     }
 }
 
@@ -90,9 +90,9 @@ priv const FEED: str = """
 test "nzbgeek: a feed becomes candidates" {
     provide { http.Client.Stub(.empty()) } {
         http.ClientStubCtrl.on(.Get, .Target { target: "/api?t=movie&imdbid=0018578&limit=100&apikey=geek-secret" }, 200, FEED.trim())
-        assert iseeblood.nzbgeek.movie(sample(), "tt0018578")? == [
-            iseeblood.rank.Candidate { guid: "0123abcdef", name: "Wings.1927.1080p.BluRay.x264-GRP", size_bytes: 8_000_000_000, grabs: 42, passworded: false }
-            iseeblood.rank.Candidate { guid: "ffff-0001", name: "Love & Monsters 2020 1080p WEB-DL", size_bytes: 0, grabs: 0, passworded: true }
+        assert jugularr.nzbgeek.movie(sample(), "tt0018578")? == [
+            jugularr.rank.Candidate { guid: "0123abcdef", name: "Wings.1927.1080p.BluRay.x264-GRP", size_bytes: 8_000_000_000, grabs: 42, passworded: false }
+            jugularr.rank.Candidate { guid: "ffff-0001", name: "Love & Monsters 2020 1080p WEB-DL", size_bytes: 0, grabs: 0, passworded: true }
         ]
     }
 }
@@ -109,7 +109,7 @@ test "nzbgeek: refusals come as HTTP 200" {
     ] {
         provide { http.Client.Stub(.empty()) } {
             http.ClientStubCtrl.on(.Get, .Any, 200, row.0)
-            assert shown(try { let _ = iseeblood.nzbgeek.episode(sample(), 77424, 2, 3)? }) == row.1
+            assert shown(try { let _ = jugularr.nzbgeek.episode(sample(), 77424, 2, 3)? }) == row.1
         }
     }
 }
@@ -117,46 +117,46 @@ test "nzbgeek: refusals come as HTTP 200" {
 test "nzbgeek: an empty feed is no error" {
     provide { http.Client.Stub(.empty()) } {
         http.ClientStubCtrl.on(.Get, .Target { target: "/api?t=tvsearch&tvdbid=77424&season=2&limit=100&apikey=geek-secret" }, 200, "<rss><channel><title>x</title></channel></rss>")
-        assert iseeblood.nzbgeek.season(sample(), 77424, 2)?.is_empty()
+        assert jugularr.nzbgeek.season(sample(), 77424, 2)?.is_empty()
     }
 }
 
 // Recorded from SABnzbd 5.2.0, with the address of the NZB swapped for NZBGeek's.
 priv const QUEUE: str = r#"{"queue": {"version": "5.2.0", "paused": false, "noofslots": 1, "slots": [{"index": 0, "nzo_id": "29be809c-cfcb",
-    "unpackopts": "3", "filename": "Wings.1927.1080p.BluRay.x264-GRP", "cat": "iseeblood", "percentage": "37", "status": "Downloading"},
-    {"index": 1, "nzo_id": "done-1", "filename": "Done.2021", "cat": "iseeblood", "percentage": "100", "status": "Downloading"}]}}"#
+    "unpackopts": "3", "filename": "Wings.1927.1080p.BluRay.x264-GRP", "cat": "jugularr", "percentage": "37", "status": "Downloading"},
+    {"index": 1, "nzo_id": "done-1", "filename": "Done.2021", "cat": "jugularr", "percentage": "100", "status": "Downloading"}]}}"#
 priv const HISTORY: str = r#"{"history": {"slots": [
-    {"nzo_id": "done-1", "name": "Done.2021", "status": "Completed", "storage": "/downloads/complete/iseeblood/Done.2021", "fail_message": ""},
+    {"nzo_id": "done-1", "name": "Done.2021", "status": "Completed", "storage": "/downloads/complete/jugularr/Done.2021", "fail_message": ""},
     {"nzo_id": "unpacking-1", "name": "Unpacking.2021", "status": "Extracting", "storage": "", "fail_message": ""},
     {"nzo_id": "3676ec41-c72d", "name": "Missing.2021.1080p - https://api.nzbgeek.info/api?t=get&id=1&apikey=geek-secret", "status": "Failed", "storage": "",
      "fail_message": "URL Fetching failed; https://api.nzbgeek.info/api?t=get&id=1&apikey=geek-secret"}]}}"#
 
 test "sabnzbd: jobs from the queue and the history, without the key" {
     provide { http.Client.Stub(.empty()) } {
-        http.ClientStubCtrl.on(.Get, .Target { target: "/api?output=json&apikey=sab-secret&mode=queue&cat=iseeblood" }, 200, QUEUE)
-        http.ClientStubCtrl.on(.Get, .Target { target: "/api?output=json&apikey=sab-secret&mode=history&cat=iseeblood&limit=500" }, 200, HISTORY)
-        let jobs = iseeblood.sabnzbd.jobs(sample())?
+        http.ClientStubCtrl.on(.Get, .Target { target: "/api?output=json&apikey=sab-secret&mode=queue&cat=jugularr" }, 200, QUEUE)
+        http.ClientStubCtrl.on(.Get, .Target { target: "/api?output=json&apikey=sab-secret&mode=history&cat=jugularr&limit=500" }, 200, HISTORY)
+        let jobs = jugularr.sabnzbd.jobs(sample())?
         assert !"$jobs".contains("secret")
         assert jobs == [
-            iseeblood.sabnzbd.Job { id: "29be809c-cfcb", name: "Wings.1927.1080p.BluRay.x264-GRP", state: .Active { percent: 37 } }
-            iseeblood.sabnzbd.Job { id: "done-1", name: "Done.2021", state: .Completed { path: "/downloads/complete/iseeblood/Done.2021" } }
-            iseeblood.sabnzbd.Job { id: "unpacking-1", name: "Unpacking.2021", state: .Active { percent: 100 } }
-            iseeblood.sabnzbd.Job { id: "3676ec41-c72d", name: "Missing.2021.1080p", state: .Failed { reason: "URL Fetching failed;" } }
+            jugularr.sabnzbd.Job { id: "29be809c-cfcb", name: "Wings.1927.1080p.BluRay.x264-GRP", state: .Active { percent: 37 } }
+            jugularr.sabnzbd.Job { id: "done-1", name: "Done.2021", state: .Completed { path: "/downloads/complete/jugularr/Done.2021" } }
+            jugularr.sabnzbd.Job { id: "unpacking-1", name: "Unpacking.2021", state: .Active { percent: 100 } }
+            jugularr.sabnzbd.Job { id: "3676ec41-c72d", name: "Missing.2021.1080p", state: .Failed { reason: "URL Fetching failed;" } }
         ]
     }
 }
 
 test "sabnzbd: adding a release" {
-    let nzb = iseeblood.nzbgeek.nzb_url(sample(), "0123abcdef")
+    let nzb = jugularr.nzbgeek.nzb_url(sample(), "0123abcdef")
     assert nzb.expose() == "https://api.nzbgeek.info/api?t=get&id=0123abcdef&apikey=geek-secret"
-    let target = "/api?output=json&apikey=sab-secret&mode=addurl&name=https%3A%2F%2Fapi.nzbgeek.info%2Fapi%3Ft%3Dget%26id%3D0123abcdef%26apikey%3Dgeek-secret&nzbname=Wings.1927&cat=iseeblood&pp=3"
+    let target = "/api?output=json&apikey=sab-secret&mode=addurl&name=https%3A%2F%2Fapi.nzbgeek.info%2Fapi%3Ft%3Dget%26id%3D0123abcdef%26apikey%3Dgeek-secret&nzbname=Wings.1927&cat=jugularr&pp=3"
     provide { http.Client.Stub(.empty()) } {
         http.ClientStubCtrl.on(.Get, .Target { target }, 200, r#"{"status": true, "nzo_ids": ["29be809c-cfcb"]}"#)
-        assert iseeblood.sabnzbd.add(sample(), nzb, "Wings.1927")? == "29be809c-cfcb"
+        assert jugularr.sabnzbd.add(sample(), nzb, "Wings.1927")? == "29be809c-cfcb"
     }
     provide { http.Client.Stub(.empty()) } {
         http.ClientStubCtrl.on(.Get, .Any, 200, r#"{"status": false, "nzo_ids": []}"#)
-        assert shown(try { let _ = iseeblood.sabnzbd.add(sample(), nzb, "Wings.1927")? }) == "SABnzbd refused: it didn't take the NZB"
+        assert shown(try { let _ = jugularr.sabnzbd.add(sample(), nzb, "Wings.1927")? }) == "SABnzbd refused: it didn't take the NZB"
     }
 }
 
@@ -169,7 +169,7 @@ test "sabnzbd: refusals" {
     ] {
         provide { http.Client.Stub(.empty()) } {
             http.ClientStubCtrl.on(.Get, .Any, row.0, row.1)
-            assert shown(try { let _ = iseeblood.sabnzbd.jobs(sample())? }) == row.2
+            assert shown(try { let _ = jugularr.sabnzbd.jobs(sample())? }) == row.2
         }
     }
 }
@@ -177,7 +177,7 @@ test "sabnzbd: refusals" {
 test "sabnzbd: our category has to exist" {
     provide { http.Client.Stub(.empty()) } {
         http.ClientStubCtrl.on(.Get, .Any, 200, r#"{"categories": ["*", "tv", "movies"]}"#)
-        assert !iseeblood.sabnzbd.has_category(sample())?
+        assert !jugularr.sabnzbd.has_category(sample())?
     }
 }
 
@@ -185,8 +185,8 @@ test "jellyfin: version and announcements" {
     provide { http.Client.Stub(.empty()) } {
         http.ClientStubCtrl.on_get("/System/Info", 200, r#"{"Version": "12.4.0", "ServerName": "x"}"#)
         http.ClientStubCtrl.on_post("/Library/Media/Updated", 204, "")
-        assert iseeblood.jellyfin.version(sample())? == "12.4.0"
-        iseeblood.jellyfin.announce(sample(), "/media/movies/Wings (1927)")?
+        assert jugularr.jellyfin.version(sample())? == "12.4.0"
+        jugularr.jellyfin.announce(sample(), "/media/movies/Wings (1927)")?
     }
 }
 
@@ -194,7 +194,7 @@ test "a system without CA certificates says so" {
     provide { http.Client.Stub(.empty()) } {
         // As Blood reports it in a bare ubuntu:24.04 container.
         http.ClientStubCtrl.on_error(.Get, .Any, .Tls { kind: .Handshake, detail: "Error.Io { fault: /system/etc/security/cacerts: No such file or directory }" })
-        assert shown(try { let _ = iseeblood.tmdb.search(sample(), "x")? })
+        assert shown(try { let _ = jugularr.tmdb.search(sample(), "x")? })
             == "TMDB can't be reached: this system has no CA certificates; install ca-certificates"
     }
 }
@@ -204,10 +204,10 @@ test "no client error carries a key" {
     provide { http.Client.Stub(.empty()) } {
         http.ClientStubCtrl.on_error(.Get, .Any, .Transport { detail: "https://x/?apikey=geek-secret sab-secret" })
         http.ClientStubCtrl.on_error(.Post, .Any, .InvalidUrl { detail: "jelly-secret" })
-        calls.push(shown(try { let _ = iseeblood.tmdb.search(sample(), "x")? }))
-        calls.push(shown(try { let _ = iseeblood.nzbgeek.movie(sample(), "tt1")? }))
-        calls.push(shown(try { let _ = iseeblood.sabnzbd.jobs(sample())? }))
-        calls.push(shown(try { iseeblood.jellyfin.announce(sample(), "/x")? }))
+        calls.push(shown(try { let _ = jugularr.tmdb.search(sample(), "x")? }))
+        calls.push(shown(try { let _ = jugularr.nzbgeek.movie(sample(), "tt1")? }))
+        calls.push(shown(try { let _ = jugularr.sabnzbd.jobs(sample())? }))
+        calls.push(shown(try { jugularr.jellyfin.announce(sample(), "/x")? }))
     }
     assert calls == [
         "TMDB can't be reached: connection lost", "NZBGeek can't be reached: connection lost"

@@ -1,4 +1,4 @@
-namespace iseeblood.release
+namespace jugularr.release
 
 /// A parse on one line, so a table row can say everything a name should mean:
 /// `title (year) S01E02 | P1080 WebDl H264 Hdr | de+ | flags`.

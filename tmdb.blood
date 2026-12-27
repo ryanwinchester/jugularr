@@ -1,4 +1,4 @@
-namespace iseeblood.tmdb
+namespace jugularr.tmdb
 
 pub const SERVICE: str = "TMDB"
 priv const BASE: str = "https://api.themoviedb.org/3"
@@ -54,10 +54,10 @@ pub struct Episode {
 }
 
 /// Movies and shows by name, best match first.
-pub fn search(s: iseeblood.settings.Settings, query: str) -> Vec<Hit> needs { http.Client } fails { iseeblood.api.Error } {
+pub fn search(s: jugularr.settings.Settings, query: str) -> Vec<Hit> needs { http.Client } fails { jugularr.api.Error } {
     let url = "$BASE/search/multi"
-    iseeblood.api.push_query(mut url, "query", query)
-    iseeblood.api.push_query(mut url, "include_adult", "false")
+    jugularr.api.push_query(mut url, "query", query)
+    jugularr.api.push_query(mut url, "include_adult", "false")
     let page: SearchPage = get(s, url)?
     let hits: Vec<Hit> = []
     for r in page.results {
@@ -73,7 +73,7 @@ pub fn search(s: iseeblood.settings.Settings, query: str) -> Vec<Hit> needs { ht
     hits
 }
 
-pub fn movie(s: iseeblood.settings.Settings, id: u64) -> Movie needs { http.Client } fails { iseeblood.api.Error } {
+pub fn movie(s: jugularr.settings.Settings, id: u64) -> Movie needs { http.Client } fails { jugularr.api.Error } {
     let m: MovieReply = get(s, "$BASE/movie/$id?append_to_response=release_dates,alternative_titles")?
     let released = date_of(m.release_date ?? "")
     let home: Option<std.time.Date> = .None
@@ -101,7 +101,7 @@ pub fn movie(s: iseeblood.settings.Settings, id: u64) -> Movie needs { http.Clie
 /// How long after its premiere a movie is taken to be out at home, when nothing says so.
 priv const CINEMA_DAYS: i64 = 120
 
-pub fn show(s: iseeblood.settings.Settings, id: u64) -> Show needs { http.Client } fails { iseeblood.api.Error } {
+pub fn show(s: jugularr.settings.Settings, id: u64) -> Show needs { http.Client } fails { jugularr.api.Error } {
     let r: ShowReply = get(s, "$BASE/tv/$id?append_to_response=external_ids,alternative_titles")?
     Show {
         id: r.id,
@@ -114,7 +114,7 @@ pub fn show(s: iseeblood.settings.Settings, id: u64) -> Show needs { http.Client
     }
 }
 
-pub fn episodes(s: iseeblood.settings.Settings, show_id: u64, season: u64) -> Vec<Episode> needs { http.Client } fails { iseeblood.api.Error } {
+pub fn episodes(s: jugularr.settings.Settings, show_id: u64, season: u64) -> Vec<Episode> needs { http.Client } fails { jugularr.api.Error } {
     let r: SeasonReply = get(s, "$BASE/tv/$show_id/season/$season")?
     [Episode {
         season, number: e.episode_number, name: (e.name ?? "").clone(),
@@ -122,21 +122,21 @@ pub fn episodes(s: iseeblood.settings.Settings, show_id: u64, season: u64) -> Ve
     } for e in r.episodes]
 }
 
-priv fn get<T: std.Json>(s: iseeblood.settings.Settings, url: str) -> T needs { http.Client } fails { iseeblood.api.Error } {
+priv fn get<T: std.Json>(s: jugularr.settings.Settings, url: str) -> T needs { http.Client } fails { jugularr.api.Error } {
     let request = http.ClientRequest.get(url).with_bearer(s.tmdb_token.expose()) catch {
-        _ => fail iseeblood.api.Error.Unauthorized { service: SERVICE.clone() }
+        _ => fail jugularr.api.Error.Unauthorized { service: SERVICE.clone() }
     }
-    iseeblood.api.fetch_json<T>(SERVICE, move request)?
+    jugularr.api.fetch_json<T>(SERVICE, move request)?
 }
 
 /// Every other name, once each. Names in scripts a release name can't use are left out.
 priv fn aliases(title: str, original: str, others: Vec<Alias>) -> Vec<str> {
     let seen: Set<str> = Set.new()
-    seen.insert(iseeblood.release.title_key(title))
+    seen.insert(jugularr.release.title_key(title))
     let names: Vec<str> = []
-    if is_plain(original) && seen.insert(iseeblood.release.title_key(original)) { names.push(original.clone()) }
+    if is_plain(original) && seen.insert(jugularr.release.title_key(original)) { names.push(original.clone()) }
     for other in others {
-        if is_plain(other.title) && seen.insert(iseeblood.release.title_key(other.title)) { names.push(other.title.clone()) }
+        if is_plain(other.title) && seen.insert(jugularr.release.title_key(other.title)) { names.push(other.title.clone()) }
     }
     names
 }

@@ -1,13 +1,13 @@
-namespace iseeblood.check
+namespace jugularr.check
 
 /// Tries everything the app depends on, printing a line for each. Returns whether all of it works.
 /// Uses one NZBGeek search and changes nothing anywhere.
-pub fn run(s: iseeblood.settings.Settings) -> bool needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+pub fn run(s: jugularr.settings.Settings) -> bool needs { http.Client, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let results = [
-        (iseeblood.tmdb.SERVICE, try { "found ${iseeblood.tmdb.search(s, "wings")?.len()} titles for \"wings\"" })
-        (iseeblood.nzbgeek.SERVICE, try { "found ${iseeblood.nzbgeek.movie(s, "tt0018578")?.len()} releases of Wings" })
-        (iseeblood.sabnzbd.SERVICE, try { sabnzbd(s)? })
-        (iseeblood.jellyfin.SERVICE, try { "version ${iseeblood.jellyfin.version(s)?}" })
+        (jugularr.tmdb.SERVICE, try { "found ${jugularr.tmdb.search(s, "wings")?.len()} titles for \"wings\"" })
+        (jugularr.nzbgeek.SERVICE, try { "found ${jugularr.nzbgeek.movie(s, "tt0018578")?.len()} releases of Wings" })
+        (jugularr.sabnzbd.SERVICE, try { sabnzbd(s)? })
+        (jugularr.jellyfin.SERVICE, try { "version ${jugularr.jellyfin.version(s)?}" })
     ]
     let good = true
     for r in results {
@@ -29,14 +29,14 @@ pub fn run(s: iseeblood.settings.Settings) -> bool needs { http.Client, std.sys.
     good
 }
 
-priv fn sabnzbd(s: iseeblood.settings.Settings) -> str needs { http.Client } fails { iseeblood.api.Error } {
-    if !iseeblood.sabnzbd.has_category(s)? {
+priv fn sabnzbd(s: jugularr.settings.Settings) -> str needs { http.Client } fails { jugularr.api.Error } {
+    if !jugularr.sabnzbd.has_category(s)? {
         fail .Refused {
-            service: iseeblood.sabnzbd.SERVICE.clone(),
-            detail: "it has no \"${iseeblood.sabnzbd.CATEGORY}\" category; add one under Config > Categories",
+            service: jugularr.sabnzbd.SERVICE.clone(),
+            detail: "it has no \"${jugularr.sabnzbd.CATEGORY}\" category; add one under Config > Categories",
         }
     }
-    "${iseeblood.sabnzbd.jobs(s)?.len()} jobs in our category"
+    "${jugularr.sabnzbd.jobs(s)?.len()} jobs in our category"
 }
 
 priv fn is_folder(path: str) -> bool needs { std.sys.Fs } {

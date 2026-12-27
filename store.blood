@@ -1,9 +1,9 @@
-namespace iseeblood.store
+namespace jugularr.store
 
 /// A movie or show someone asked for.
 @derive(Eq, std.Show)
 pub struct Title {
-    pub kind: iseeblood.tmdb.Kind,
+    pub kind: jugularr.tmdb.Kind,
     pub tmdb_id: u64,
     pub imdb_id: Option<str>,
     pub tvdb_id: Option<u64>,

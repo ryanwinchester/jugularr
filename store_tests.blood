@@ -1,4 +1,4 @@
-namespace iseeblood.store
+namespace jugularr.store
 
 priv fn wings() -> Title {
     Title {
@@ -151,7 +151,7 @@ priv fn read_and_age(path: str, id: i64) -> Option<Title> needs { std.sys.Fs, st
 
 test "the database survives closing, and one from the future is refused" {
     provide { std.sys.Host } {
-        let dir = std.r#test.TempDir.with_prefix("iseeblood")?
+        let dir = std.r#test.TempDir.with_prefix("jugularr")?
         defer std.r#test.TempDir.close(move dir)?
         let path = dir.join("test.db")?
         let id = save_to(path)?

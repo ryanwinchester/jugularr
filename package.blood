@@ -1,7 +1,7 @@
 Package {
-    name: "iseeblood"
+    name: "jugularr"
     version: "0.1.0"
-    entry: "iseeblood.main"
+    entry: "jugularr.main"
     deps: [
         Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }

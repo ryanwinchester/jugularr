@@ -1,4 +1,4 @@
-namespace iseeblood.rank
+namespace jugularr.rank
 
 priv fn found(name: str, megabytes: u64) -> Candidate {
     Candidate { guid: name.clone(), name: name.clone(), size_bytes: megabytes * 1_000_000, grabs: 10, passworded: false }
@@ -15,7 +15,7 @@ priv fn episode(titles: Vec<str>, year: u64, season: u64, episode: u64) -> Wante
 /// Why `name` would be refused, at a believable size.
 priv fn why(name: str, wanted: Wanted) -> Option<Refusal> {
     let megabytes: u64 = match wanted.item { .Movie => 8_000, .Episode { .. } => 2_000, .Season { .. } => 20_000 }
-    refuse(found(name, megabytes), iseeblood.release.parse(name), wanted, Profile.default())
+    refuse(found(name, megabytes), jugularr.release.parse(name), wanted, Profile.default())
 }
 
 test "a movie needs its title and year" {
@@ -84,19 +84,19 @@ test "things that won't play well are refused" {
     assert why("Wings.1927.2160p.WEB.H265-GRP", wings) == .Some(.Resolution)
     assert why("Wings.1927.1080p.x264-GRP", wings) == .Some(.Source)
     let locked = Candidate { passworded: true, ..found("Wings.1927.1080p.BluRay.x264-GRP", 8_000) }
-    assert refuse(locked, iseeblood.release.parse(locked.name), wings, Profile.default()) == .Some(.Password)
+    assert refuse(locked, jugularr.release.parse(locked.name), wings, Profile.default()) == .Some(.Password)
 }
 
 test "sizes have to suit the running time" {
     let name = "Wings.1927.1080p.BluRay.x264-GRP"
-    let r = iseeblood.release.parse(name)
+    let r = jugularr.release.parse(name)
     let wings = movie("Wings", 1927)
     assert refuse(found(name, 50), r, wings, Profile.default()) == .Some(.TooSmall)
     assert refuse(found(name, 60_000), r, wings, Profile.default()) == .Some(.TooLarge)
     let unknown = Wanted { minutes: 0, ..movie("Wings", 1927) }
     assert refuse(found(name, 50), r, unknown, Profile.default()) == .None
     let absurd = Wanted { minutes: std.u64.MAX, item: .Season { season: 1, episodes: std.u64.MAX }, ..movie("Wings", 1927) }
-    let pack = iseeblood.release.parse("Wings.S01.1080p.BluRay.x264-GRP")
+    let pack = jugularr.release.parse("Wings.S01.1080p.BluRay.x264-GRP")
     assert refuse(Candidate { size_bytes: std.u64.MAX, ..found(name, 1) }, pack, absurd, Profile.default()) == .Some(.TooSmall)
 }
 

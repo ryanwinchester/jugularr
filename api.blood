@@ -1,4 +1,4 @@
-namespace iseeblood.api
+namespace jugularr.api
 
 /// Why a call to another service failed. `service` is its name for people: `SABnzbd`.
 ///

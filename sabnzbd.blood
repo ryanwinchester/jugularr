@@ -1,9 +1,9 @@
-namespace iseeblood.sabnzbd
+namespace jugularr.sabnzbd
 
 pub const SERVICE: str = "SABnzbd"
 
 /// Our category. Jobs outside it belong to someone else.
-pub const CATEGORY: str = "iseeblood"
+pub const CATEGORY: str = "jugularr"
 
 @derive(Eq, Show)
 pub struct Job {
@@ -24,13 +24,13 @@ pub enum Job.State {
 
 /// Adds an NZB for SABnzbd to fetch, and returns the job's id. A bad NZB is only found out later,
 /// and shows up as a failed job.
-pub fn add(s: iseeblood.settings.Settings, nzb_url: std.Redacted<str>, name: str) -> str needs { http.Client } fails { iseeblood.api.Error } {
+pub fn add(s: jugularr.settings.Settings, nzb_url: std.Redacted<str>, name: str) -> str needs { http.Client } fails { jugularr.api.Error } {
     let url = address(s, "addurl")
-    iseeblood.api.push_query(mut url, "name", nzb_url.expose())
-    iseeblood.api.push_query(mut url, "nzbname", name)
-    iseeblood.api.push_query(mut url, "cat", CATEGORY)
+    jugularr.api.push_query(mut url, "name", nzb_url.expose())
+    jugularr.api.push_query(mut url, "nzbname", name)
+    jugularr.api.push_query(mut url, "cat", CATEGORY)
     // Repair, unpack and delete the archives, whatever the category is set to.
-    iseeblood.api.push_query(mut url, "pp", "3")
+    jugularr.api.push_query(mut url, "pp", "3")
     let added: Added = get(url)?
     if !added.status || added.nzo_ids.is_empty() {
         fail .Refused { service: SERVICE.clone(), detail: "it didn't take the NZB" }
@@ -39,14 +39,14 @@ pub fn add(s: iseeblood.settings.Settings, nzb_url: std.Redacted<str>, name: str
 }
 
 /// Every job in our category.
-pub fn jobs(s: iseeblood.settings.Settings) -> Vec<Job> needs { http.Client } fails { iseeblood.api.Error } {
+pub fn jobs(s: jugularr.settings.Settings) -> Vec<Job> needs { http.Client } fails { jugularr.api.Error } {
     // The queue before the history: a job that finishes in between is then seen twice, not missed.
     let queue_url = address(s, "queue")
-    iseeblood.api.push_query(mut queue_url, "cat", CATEGORY)
+    jugularr.api.push_query(mut queue_url, "cat", CATEGORY)
     let queue: QueueReply = get(queue_url)?
     let history_url = address(s, "history")
-    iseeblood.api.push_query(mut history_url, "cat", CATEGORY)
-    iseeblood.api.push_query(mut history_url, "limit", "500")
+    jugularr.api.push_query(mut history_url, "cat", CATEGORY)
+    jugularr.api.push_query(mut history_url, "limit", "500")
     let history: HistoryReply = get(history_url)?
 
     let ended: Set<str> = Set.new()
@@ -70,7 +70,7 @@ pub fn jobs(s: iseeblood.settings.Settings) -> Vec<Job> needs { http.Client } fa
 
 /// Whether our category is set up. SABnzbd files jobs under the default one without a word when it
 /// isn't, and we would never see them again.
-pub fn has_category(s: iseeblood.settings.Settings) -> bool needs { http.Client } fails { iseeblood.api.Error } {
+pub fn has_category(s: jugularr.settings.Settings) -> bool needs { http.Client } fails { jugularr.api.Error } {
     let reply: Categories = get(address(s, "get_cats"))?
     reply.categories.contains(CATEGORY)
 }
@@ -83,16 +83,16 @@ priv fn before_url(text: str) -> str {
     std.text.strip_suffix(kept, " -") ?? kept
 }
 
-priv fn address(s: iseeblood.settings.Settings, mode: str) -> str {
+priv fn address(s: jugularr.settings.Settings, mode: str) -> str {
     let url = "${s.sabnzbd_url}/api"
-    iseeblood.api.push_query(mut url, "output", "json")
-    iseeblood.api.push_query(mut url, "apikey", s.sabnzbd_key.expose())
-    iseeblood.api.push_query(mut url, "mode", mode)
+    jugularr.api.push_query(mut url, "output", "json")
+    jugularr.api.push_query(mut url, "apikey", s.sabnzbd_key.expose())
+    jugularr.api.push_query(mut url, "mode", mode)
     url
 }
 
-priv fn get<T: std.Json>(url: str) -> T needs { http.Client } fails { iseeblood.api.Error } {
-    let reply = iseeblood.api.send(SERVICE, http.ClientRequest.get(url))?
+priv fn get<T: std.Json>(url: str) -> T needs { http.Client } fails { jugularr.api.Error } {
+    let reply = jugularr.api.send(SERVICE, http.ClientRequest.get(url))?
     // It answers 403 to a wrong key, but also to a host name it doesn't know, such as a container's.
     if reply.status == 403 && std.text.from_utf8_lossy(reply.bytes()).contains("Hostname verification failed") {
         fail .Refused {
@@ -100,11 +100,11 @@ priv fn get<T: std.Json>(url: str) -> T needs { http.Client } fails { iseeblood.
             detail: "it doesn't accept the host name in SABNZBD_URL; add it to host_whitelist under Config > Special",
         }
     }
-    iseeblood.api.check_status(SERVICE, reply)?
+    jugularr.api.check_status(SERVICE, reply)?
     // Some refusals come as HTTP 200 with only a status and an error.
     let refused = try { std.json.decode_bytes<Refusal>(reply.bytes())? } catch { _ => Refusal { error: .None } }
     if refused.error is .Some(detail) { fail .Refused { service: SERVICE.clone(), detail: before_url(detail) } }
-    iseeblood.api.read_json<T>(SERVICE, reply.bytes())?
+    jugularr.api.read_json<T>(SERVICE, reply.bytes())?
 }
 
 @derive(std.Json) priv struct Refusal { error: Option<str> }

@@ -1,4 +1,4 @@
-namespace iseeblood.settings
+namespace jugularr.settings
 
 priv const FULL: str = """
 TMDB_TOKEN=tmdb-secret
@@ -17,7 +17,7 @@ pub fn sample() -> Settings {
         tmdb_token: std.Redacted.new("tmdb-secret"), nzbgeek_key: std.Redacted.new("geek-secret"),
         sabnzbd_url: "http://sab:8080", sabnzbd_key: std.Redacted.new("sab-secret"),
         jellyfin_url: "https://jellyfin.local", jellyfin_key: std.Redacted.new("jelly-secret"),
-        database: "iseeblood.db", movies_dir: "/media/movies", shows_dir: "/media/shows",
+        database: "jugularr.db", movies_dir: "/media/movies", shows_dir: "/media/shows",
         sabnzbd_downloads_dir: .None, downloads_dir: .None,
     }
 }
@@ -32,7 +32,7 @@ test "settings are read" {
     let s = decode(config.Loader.new().with_dotenv_str(FULL, "test"))?
     assert s.sabnzbd_url == "http://sab:8080"
     assert s.nzbgeek_key.expose() == "geek-secret"
-    assert s.database == "iseeblood.db"
+    assert s.database == "jugularr.db"
     assert "${s.nzbgeek_key}" == "<REDACTED>"
 }
 

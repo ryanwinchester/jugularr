@@ -1,49 +1,49 @@
-namespace iseeblood.nzbgeek
+namespace jugularr.nzbgeek
 
 pub const SERVICE: str = "NZBGeek"
 priv const BASE: str = "https://api.nzbgeek.info/api"
 
 /// Releases of a movie by its IMDb id, `tt0018578`.
-pub fn movie(s: iseeblood.settings.Settings, imdb_id: str) -> Vec<iseeblood.rank.Candidate> needs { http.Client } fails { iseeblood.api.Error } {
+pub fn movie(s: jugularr.settings.Settings, imdb_id: str) -> Vec<jugularr.rank.Candidate> needs { http.Client } fails { jugularr.api.Error } {
     let digits = std.text.strip_prefix(imdb_id, "tt") ?? imdb_id.clone()
     find(s, "movie", [("imdbid", digits)])?
 }
 
 /// Releases that hold one episode. Season packs come from [[season]].
-pub fn episode(s: iseeblood.settings.Settings, tvdb_id: u64, season: u64, episode: u64) -> Vec<iseeblood.rank.Candidate> needs { http.Client } fails { iseeblood.api.Error } {
+pub fn episode(s: jugularr.settings.Settings, tvdb_id: u64, season: u64, episode: u64) -> Vec<jugularr.rank.Candidate> needs { http.Client } fails { jugularr.api.Error } {
     find(s, "tvsearch", [("tvdbid", "$tvdb_id"), ("season", "$season"), ("ep", "$episode")])?
 }
 
 /// Releases from a season: packs, and episodes among them.
-pub fn season(s: iseeblood.settings.Settings, tvdb_id: u64, season: u64) -> Vec<iseeblood.rank.Candidate> needs { http.Client } fails { iseeblood.api.Error } {
+pub fn season(s: jugularr.settings.Settings, tvdb_id: u64, season: u64) -> Vec<jugularr.rank.Candidate> needs { http.Client } fails { jugularr.api.Error } {
     find(s, "tvsearch", [("tvdbid", "$tvdb_id"), ("season", "$season")])?
 }
 
 /// Where the NZB of a release is. Holds the key, so make it when it's needed and never keep it.
-pub fn nzb_url(s: iseeblood.settings.Settings, guid: str) -> std.Redacted<str> {
+pub fn nzb_url(s: jugularr.settings.Settings, guid: str) -> std.Redacted<str> {
     std.Redacted.new(address(s, "get", [("id", guid.clone())]))
 }
 
-priv fn find(s: iseeblood.settings.Settings, action: str, move query: Vec<(str, str)>) -> Vec<iseeblood.rank.Candidate> needs { http.Client } fails { iseeblood.api.Error } {
+priv fn find(s: jugularr.settings.Settings, action: str, move query: Vec<(str, str)>) -> Vec<jugularr.rank.Candidate> needs { http.Client } fails { jugularr.api.Error } {
     query.push(("limit", "100"))
-    let reply = iseeblood.api.fetch(SERVICE, http.ClientRequest.get(address(s, action, query)))?
+    let reply = jugularr.api.fetch(SERVICE, http.ClientRequest.get(address(s, action, query)))?
     read(reply.bytes())?
 }
 
-priv fn address(s: iseeblood.settings.Settings, action: str, query: Vec<(str, str)>) -> str {
+priv fn address(s: jugularr.settings.Settings, action: str, query: Vec<(str, str)>) -> str {
     let url = BASE.clone()
-    iseeblood.api.push_query(mut url, "t", action)
-    for pair in query { iseeblood.api.push_query(mut url, pair.0, pair.1) }
-    iseeblood.api.push_query(mut url, "apikey", s.nzbgeek_key.expose())
+    jugularr.api.push_query(mut url, "t", action)
+    for pair in query { jugularr.api.push_query(mut url, pair.0, pair.1) }
+    jugularr.api.push_query(mut url, "apikey", s.nzbgeek_key.expose())
     url
 }
 
 /// Reads a Newznab feed. An item without a usable name or id is skipped.
-priv fn read(body: [u8]) -> Vec<iseeblood.rank.Candidate> fails { iseeblood.api.Error } {
+priv fn read(body: [u8]) -> Vec<jugularr.rank.Candidate> fails { jugularr.api.Error } {
     let scanner = xml.Scanner.new()
     scanner.push(body)
     scanner.finish()
-    let found: Vec<iseeblood.rank.Candidate> = []
+    let found: Vec<jugularr.rank.Candidate> = []
     let item = blank()
     let in_item = false
     let text = ""
@@ -51,7 +51,7 @@ priv fn read(body: [u8]) -> Vec<iseeblood.rank.Candidate> fails { iseeblood.api.
     let is_whole = false
     while true {
         let step = try { scanner.next()? } catch {
-            _ => fail iseeblood.api.Error.Garbled { service: SERVICE.clone(), detail: "broken XML" }
+            _ => fail jugularr.api.Error.Garbled { service: SERVICE.clone(), detail: "broken XML" }
         }
         let .Token { token } = step else { break }
         let buf = scanner.buffer()
@@ -96,8 +96,8 @@ priv fn read(body: [u8]) -> Vec<iseeblood.rank.Candidate> fails { iseeblood.api.
     found
 }
 
-priv fn blank() -> iseeblood.rank.Candidate {
-    iseeblood.rank.Candidate { guid: "", name: "", size_bytes: 0, grabs: 0, passworded: false }
+priv fn blank() -> jugularr.rank.Candidate {
+    jugularr.rank.Candidate { guid: "", name: "", size_bytes: 0, grabs: 0, passworded: false }
 }
 
 priv fn attribute(token: xml.Token, buf: [u8], name: str) -> str {
@@ -112,7 +112,7 @@ priv fn id_of(guid: str) -> str {
 }
 
 /// NZBGeek answers HTTP 200 to a request it refuses.
-priv fn refusal(code: str, detail: str) -> iseeblood.api.Error {
+priv fn refusal(code: str, detail: str) -> jugularr.api.Error {
     let service = SERVICE.clone()
     match code {
         "100" | "101" | "102" => .Unauthorized { service }

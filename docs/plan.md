@@ -1,4 +1,4 @@
-# iseeblood: plan
+# jugularr: plan
 
 One app that replaces Seerr, Sonarr, Radarr and Prowlarr. You search for a movie or show and request it; the app finds a release on NZBGeek, has SABnzbd download it, and files it where Jellyfin will find it. SABnzbd and Jellyfin stay.
 
@@ -7,7 +7,7 @@ One app that replaces Seerr, Sonarr, Radarr and Prowlarr. You search for a movie
 | Step | Done when | State |
 |---|---|---|
 | 1. Release parser and ranking | It passes a large table of real release names | Done |
-| 2. Config, database and API clients | Each client passes stubbed tests and one live call | Written; TMDB and NZBGeek still need a live call with real keys (`iseeblood check`) |
+| 2. Config, database and API clients | Each client passes stubbed tests and one live call | Written; TMDB and NZBGeek still need a live call with real keys (`jugularr check`) |
 | 3. One movie from the command line | It appears in Jellyfin, even if the app is killed midway | |
 | 4. TV | Single episodes, season packs and newly aired episodes work | |
 | 5. Web UI | You can search, request, see status, retry and pick a release by hand | |
@@ -73,7 +73,7 @@ Shows/Man with a Camera (1958) [tmdbid-5908]/Season 02/Man with a Camera (1958) 
 | SABnzbd | Downloading; `storage` in its history is the finished path | URL |
 | Jellyfin | `POST /Library/Media/Updated` after an import | `Authorization` header |
 
-Two SABnzbd settings matter. It needs an `iseeblood` category, because it files jobs under the default one without a word when a category is missing. And it answers 403 to host names it doesn't know, so `http://sabnzbd:8080` has to be added to `host_whitelist` under Config > Special.
+Two SABnzbd settings matter. It needs a `jugularr` category, because it files jobs under the default one without a word when a category is missing. And it answers 403 to host names it doesn't know, so `http://sabnzbd:8080` has to be added to `host_whitelist` under Config > Special.
 
 SABnzbd reports paths as it sees them. When it runs in a container those differ from ours, so the config maps one folder to the other.
 

@@ -1,7 +1,7 @@
-namespace iseeblood.release
+namespace jugularr.release
 
 /// What a release name says about the file behind it. Names come from strangers, so parsing never
-/// fails: anything unrecognised is left `Unknown`, `None` or empty for `iseeblood.rank` to refuse.
+/// fails: anything unrecognised is left `Unknown`, `None` or empty for `jugularr.rank` to refuse.
 @derive(Eq, Show)
 pub struct Release {
     /// Lowercase words, accents folded, without the year: `blade runner 2049`.

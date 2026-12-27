@@ -1,7 +1,7 @@
-namespace iseeblood
+namespace jugularr
 
 priv const USAGE: str = """
-usage: iseeblood check    try every service and folder in .env
+usage: jugularr check    try every service and folder in .env
 
 """
 
@@ -15,12 +15,12 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             std.sys.Stdio.eprintln(USAGE.trim())
             return 2
         }
-        let settings = try { iseeblood.settings.load(".env")? } catch {
-            iseeblood.settings.Error { problems } => {
+        let settings = try { jugularr.settings.load(".env")? } catch {
+            jugularr.settings.Error { problems } => {
                 for problem in problems { std.sys.Stdio.eprintln(problem) }
                 return 1
             }
         }
-        if iseeblood.check.run(settings)? { 0 } else { 1 }
+        if jugularr.check.run(settings)? { 0 } else { 1 }
     }
 }
