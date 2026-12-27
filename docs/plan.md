@@ -9,7 +9,7 @@ How the app is built and works is in [ARCHITECTURE.md](../ARCHITECTURE.md).
 | Step | Done when | State |
 |---|---|---|
 | 1. Release parser and ranking | It passes a large table of real release names | Done |
-| 2. Config, database and API clients | Each client passes stubbed tests and one live call | Written; TMDB and NZBGeek still need a live call with real keys (`jugularr check`) |
+| 2. Config, database and API clients | Each client passes stubbed tests and one live call | Written; NZBGeek accepts the key but says "Trial Account Only", and TMDB still needs a token |
 | 3. One movie from the command line | It appears in Jellyfin, even if the app is killed midway | Done with stand-ins for TMDB, NZBGeek and Usenet; not yet with the real ones |
 | 4. TV | Single episodes, season packs and newly aired episodes work | Done with the same stand-ins; not yet with the real ones |
 | 5. Web UI | You can search, request, see status, retry and pick a release by hand | |

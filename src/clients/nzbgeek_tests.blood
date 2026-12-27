@@ -25,7 +25,9 @@ test "a feed becomes candidates" {
 
 test "refusals come as HTTP 200" {
     for row in [
-        (r#"<error code="101" description="Invalid API Key"/>"#, "NZBGeek refused the key")
+        (r#"<error code="101" description="Invalid API Key"/>"#, "NZBGeek refused the key: Invalid API Key")
+        (r#"<error code="101" description="Trial Account Only"/>"#, "NZBGeek refused the key: Trial Account Only")
+        (r#"<error code="107" description="Account Flagged - Logon To View Reason"/>"#, "NZBGeek refused the key: Account Flagged - Logon To View Reason")
         (r#"<?xml version="1.0"?><error code="500" description="Request limit reached"/>"#, "NZBGeek says too many requests")
         (r#"<error code="201" description="Incorrect parameter"/>"#, "NZBGeek refused: 201 Incorrect parameter")
         ("<html><body>Down for maintenance</body></html>", "NZBGeek sent an answer we can't read: not a feed")

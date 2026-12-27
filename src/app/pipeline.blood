@@ -116,9 +116,10 @@ priv fn heard(move answer: std.Result<Vec<jugularr.rank.Candidate>, jugularr.api
         .Err(e) => {
             say("$label: $e")
             match e {
-                .Limited { .. } => fail Pause { until: now + 3600 }
+                // Asking again and again with a bad key could get the account blocked.
+                .Limited { .. } | .Unauthorized { .. } => fail Pause { until: now + 3600 }
                 .Missing { .. } | .Refused { .. } => []
-                .Unreachable { .. } | .Unauthorized { .. } | .Garbled { .. } => fail Pause { until: now + 300 }
+                .Unreachable { .. } | .Garbled { .. } => fail Pause { until: now + 300 }
             }
         }
     }

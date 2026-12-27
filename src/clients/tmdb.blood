@@ -122,7 +122,7 @@ pub fn episodes(s: jugularr.settings.Settings, show_id: u64, season: u64) -> Vec
 
 priv fn get<T: std.Json>(s: jugularr.settings.Settings, url: str) -> T needs { http.Client } fails { jugularr.api.Error } {
     let request = http.ClientRequest.get(url).with_bearer(s.tmdb_token.expose()) catch {
-        _ => fail jugularr.api.Error.Unauthorized { service: SERVICE.clone() }
+        _ => fail jugularr.api.Error.Unauthorized { service: SERVICE.clone(), detail: "" }
     }
     jugularr.api.fetch_json<T>(SERVICE, move request)?
 }

@@ -120,8 +120,9 @@ priv fn id_of(guid: str) -> str {
 /// NZBGeek answers HTTP 200 to a request it refuses.
 priv fn refusal(code: str, detail: str) -> jugularr.api.Error {
     let service = SERVICE.clone()
+    // 100 to 199 are about the account, such as a trial without use of the API.
+    if code.len() == 3 && code.starts_with("1") { return .Unauthorized { service, detail: detail.clone() } }
     match code {
-        "100" | "101" | "102" => .Unauthorized { service }
         "300" => .Missing { service }
         "429" | "500" | "501" => .Limited { service }
         _ => .Refused { service, detail: "$code $detail" }

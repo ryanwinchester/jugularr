@@ -9,7 +9,8 @@ pub enum Error {
     /// No answer: down, timed out, or the wrong address.
     Unreachable { service: str, detail: str },
     /// It answered, and refused our key.
-    Unauthorized { service: str },
+    /// `detail` is the reason given, if any.
+    Unauthorized { service: str, detail: str },
     /// It asks us to slow down, or a daily limit is used up.
     Limited { service: str },
     /// It has no such thing.
@@ -24,7 +25,7 @@ impl std.Show for Error {
     fn show(x: Self, mut s: str) {
         s.push(match x {
             .Unreachable { service, detail } => "$service can't be reached: $detail"
-            .Unauthorized { service } => "$service refused the key"
+            .Unauthorized { service, detail } => if detail.is_empty() { "$service refused the key" } else { "$service refused the key: $detail" }
             .Limited { service } => "$service says too many requests"
             .Missing { service } => "$service doesn't have it"
             .Refused { service, detail } => "$service refused: $detail"
@@ -56,7 +57,7 @@ pub fn send(service: str, move request: http.ClientRequest) -> http.ClientRespon
 pub fn check_status(service: str, reply: http.ClientResponse) fails { Error } {
     if reply.is_ok() { return }
     match reply.status {
-        401 | 403 => fail .Unauthorized { service: service.clone() }
+        401 | 403 => fail .Unauthorized { service: service.clone(), detail: "" }
         404 => fail .Missing { service: service.clone() }
         429 => fail .Limited { service: service.clone() }
         s if s >= 500 => fail .Unreachable { service: service.clone(), detail: "HTTP $s" }
