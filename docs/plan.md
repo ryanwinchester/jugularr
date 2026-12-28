@@ -39,6 +39,7 @@ Put off on 2026-12-27; development goes on with stand-ins. Until these are done,
 `.github/workflows/release.yml` runs only when a version tag such as `v0.1.0` is pushed. It checks, builds and packs the program for Linux x86-64, Linux arm64 and macOS arm64. Each is tried before it is packed: it has to give its version, reach TMDB over HTTPS and serve its web page. Then it publishes them with a `SHA256SUMS.txt`. Ordinary pushes only run the checks, on Linux and macOS (`ci.yml`).
 
 - [x] Publish the first release: 0.1.0, on 2026-12-27
+- [x] 0.2.0, on 2026-12-28: Emby and Plex, and the new home page
 - [x] A license: AGPL-3.0-only, chosen on 2026-12-27
 - [ ] Decide whether to publish a container image too, since jugularr is meant to run in Docker.
 

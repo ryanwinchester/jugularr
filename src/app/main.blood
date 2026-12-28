@@ -14,7 +14,7 @@ usage: jugularr check                        try every service and folder in .en
 """
 
 /// The same as in `package.blood`; `scripts/package` makes sure.
-priv const VERSION: str = "0.1.0"
+priv const VERSION: str = "0.2.0"
 
 pub fn main() -> u8 {
     // The addresses all come from our own code or .env, and SABnzbd and the media servers are
