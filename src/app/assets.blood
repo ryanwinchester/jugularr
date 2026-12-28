@@ -108,18 +108,20 @@ button:hover, .button:hover { background: var(--track); color: var(--ink); }
 .tabs [aria-current] { background: var(--raised); }
 .tabs span { color: var(--soft); font-weight: 400; }
 .wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 28px 24px; }
-/* The state lies on the poster, and a name has room for two lines, so all tiles are as high. The
-   rest of a longer name shows on hover, over what is below it. */
+/* The state and the year lie on the poster, and a name has room for two lines, so all tiles are as
+   high. The rest of a longer name shows on hover, over what is below it. */
 .wall a { display: grid; grid-template: auto 12px 2.6rem / minmax(0, 1fr); color: inherit; text-decoration: none; }
 .wall a > * { grid-column: 1; }
-.wall .poster, .wall .state { grid-row: 1; transition: transform .18s ease-out; }
-.wall a:hover :is(.poster, .state) { transform: translateY(-4px); }
-.wall .state { place-self: end start; z-index: 1; gap: 6px; padding: 3px 10px 3px 8px; border-radius: 0 8px 0 8px; background: rgb(18 5 10 / .7); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); font-size: .8125rem; line-height: 18px; font-weight: 600; white-space: nowrap; }
+.wall :is(.poster, .state, .year) { grid-row: 1; transition: transform .18s ease-out; }
+.wall a:hover :is(.poster, .state, .year) { transform: translateY(-4px); }
+.wall .state { place-self: end start; gap: 6px; padding: 3px 10px 3px 8px; }
+.wall .year { place-self: start end; padding: 3px 9px; font-variant-numeric: tabular-nums; }
+.wall :is(.state, .year) { z-index: 1; border-radius: 0 8px 0 8px; background: rgb(18 5 10 / .7); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); font-size: .8125rem; line-height: 18px; font-weight: 600; white-space: nowrap; }
 /* Lighter than elsewhere, to be read over a white poster. */
 .wall .grabbed { color: #ffb3ba; }
 .wall .waiting { color: #e3cbcf; }
-.wall .name { grid-row: 3; align-self: start; display: flex; align-items: first baseline; gap: 8px; color: var(--soft); font-size: .875rem; }
-.wall strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; flex: 1; min-width: 0; overflow: hidden; color: var(--ink); font-size: 1rem; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.wall .name { grid-row: 3; align-self: start; }
+.wall strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 .wall a:is(:hover, :focus-visible) .name { position: relative; z-index: 2; padding-bottom: 8px; border-radius: 0 0 8px 8px; background: var(--page); }
 .wall a:is(:hover, :focus-visible) strong { -webkit-line-clamp: none; }
 progress { grid-row: 2; appearance: none; display: block; width: 100%; height: 3px; margin: 5px 0 0; border: 0; border-radius: 2px; overflow: hidden; background: var(--track); }
