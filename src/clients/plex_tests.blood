@@ -1,0 +1,35 @@
+namespace jugularr.plex
+
+// Cut down from what Plex 1.43.6 answers.
+priv const LIBRARIES: str = r#"{"MediaContainer": {"size": 2, "title1": "Plex Library", "Directory": [
+    {"key": "1", "type": "movie", "title": "Old", "Location": [{"id": 1, "path": "/data/film"}]},
+    {"key": "4", "type": "movie", "title": "Movies", "Location": [{"id": 2, "path": "/more"}, {"id": 3, "path": "/data/films"}]}]}}"#
+
+test "one folder is scanned, after all of its library if that is still empty" {
+    let folder = "/library/sections/4/refresh?path=%2Fdata%2Ffilms%2FWings%20%281927%29%20%7Btmdb-7%7D"
+    // What is known to Plex, whether it takes a scan of everything, and whether that is enough.
+    for (known, all, good) in [(3u64, false, true), (0, true, true), (0, false, false)] {
+        provide { http.Client.Stub(.empty()) } {
+            let server = jugularr.fixtures.server(.Plex)
+            http.ClientStubCtrl.on_get("/library/sections", 200, LIBRARIES)
+            http.ClientStubCtrl.on_get("/library/sections/4/all", 200, "{\"MediaContainer\": {\"size\": 0, \"totalSize\": $known}}")
+            http.ClientStubCtrl.on(.Get, .Target { target: folder.clone() }, 200, "")
+            http.ClientStubCtrl.on(.Get, .Target { target: "/library/sections/4/refresh" }, if all { 200 } else { 500 }, "")
+            assert (jugularr.fixtures.shown(try { announce(server, "/data/films/Wings (1927) {tmdb-7}")? }) == "ok") == good
+            assert jugularr.fixtures.shown(try { announce(server, "/data/filmsets/x")? }) == "Plex refused: none of its libraries holds /data/filmsets/x"
+        }
+    }
+}
+
+test "a new Plex has no libraries, and a wrong token is refused" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/identity", 200, r#"{"MediaContainer": {"size": 0, "claimed": false, "version": "1.43.6.11212-fa660d0cd"}}"#)
+        http.ClientStubCtrl.on_get("/library/sections", 200, r#"{"MediaContainer": {"size": 0, "title1": "Plex Library"}}"#)
+        assert version(jugularr.fixtures.server(.Plex))? == "1.43.6.11212-fa660d0cd"
+        assert library_of(jugularr.fixtures.server(.Plex), "/data/films")?.is_none()
+    }
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_get("/library/sections", 401, "<html></html>")
+        assert jugularr.fixtures.shown(try { announce(jugularr.fixtures.server(.Plex), "/x")? }) == "Plex refused the key"
+    }
+}

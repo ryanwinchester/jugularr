@@ -1,28 +1,27 @@
-/// Jellyfin: telling it about new files.
+/// Jellyfin, and Emby, which it was made from: telling them about new files.
 namespace jugularr.jellyfin
 
-pub const SERVICE: str = "Jellyfin"
-
-/// Tells Jellyfin that something new is at `path`, so it scans that and not the whole library.
-/// `path` has to be the one Jellyfin sees.
-pub fn announce(s: jugularr.settings.Settings, path: str) needs { http.Client } fails { jugularr.api.Error } {
-    let .Some(library) = library_of(s, path)? else {
-        fail .Refused { service: SERVICE.clone(), detail: "none of its libraries holds $path" }
+/// Says that something new is in the folder `path`, so that is scanned and not the whole library.
+/// `path` has to be the one the server sees.
+pub fn announce(server: jugularr.settings.Server, path: str) needs { http.Client } fails { jugularr.api.Error } {
+    let .Some(library) = library_of(server, path)? else {
+        fail .Refused { service: server.kind.name(), detail: "none of its libraries holds $path" }
     }
-    let items = http.ClientRequest.get("${s.jellyfin_url}/Items?parentId=$library&recursive=true&limit=1")
-    let known: Items = jugularr.api.fetch_json(SERVICE, authorized(s, move items)?)?
-    // It doesn't take in the folder of an empty library, and then drops news about it without a word.
-    let request = if known.total == 0 { http.ClientRequest.post("${s.jellyfin_url}/Library/Refresh") } else {
-        http.ClientRequest.post("${s.jellyfin_url}/Library/Media/Updated")
+    let items = http.ClientRequest.get("${server.url}/Items?parentId=$library&recursive=true&limit=1")
+    let known: Items = jugularr.api.fetch_json(server.kind.name(), authorized(server, move items)?)?
+    // Jellyfin doesn't take in the folder of an empty library, and then drops news about it without a
+    // word. Emby does, and counts that folder.
+    let request = if known.total == 0 { http.ClientRequest.post("${server.url}/Library/Refresh") } else {
+        http.ClientRequest.post("${server.url}/Library/Media/Updated")
             .with_json(Announcement { updates: [Update { path: path.clone(), kind: "Created" }] })
     }
-    let _ = jugularr.api.fetch(SERVICE, authorized(s, move request)?)?
+    let _ = jugularr.api.fetch(server.kind.name(), authorized(server, move request)?)?
 }
 
 /// The id of the library that `path` is in.
-pub fn library_of(s: jugularr.settings.Settings, path: str) -> Option<str> needs { http.Client } fails { jugularr.api.Error } {
-    let request = http.ClientRequest.get("${s.jellyfin_url}/Library/VirtualFolders")
-    let libraries: Vec<Library> = jugularr.api.fetch_json(SERVICE, authorized(s, move request)?)?
+pub fn library_of(server: jugularr.settings.Server, path: str) -> Option<str> needs { http.Client } fails { jugularr.api.Error } {
+    let request = http.ClientRequest.get("${server.url}/Library/VirtualFolders")
+    let libraries: Vec<Library> = jugularr.api.fetch_json(server.kind.name(), authorized(server, move request)?)?
     for library in libraries {
         for folder in library.locations {
             if path == folder || path.starts_with("$folder/") { return .Some(library.id.clone()) }
@@ -31,19 +30,19 @@ pub fn library_of(s: jugularr.settings.Settings, path: str) -> Option<str> needs
     .None
 }
 
-/// Jellyfin's version, which also proves the address and key.
-pub fn version(s: jugularr.settings.Settings) -> str needs { http.Client } fails { jugularr.api.Error } {
-    let request = http.ClientRequest.get("${s.jellyfin_url}/System/Info")
-    let info: Info = jugularr.api.fetch_json(SERVICE, authorized(s, move request)?)?
+/// Its version, which also proves the address and key.
+pub fn version(server: jugularr.settings.Server) -> str needs { http.Client } fails { jugularr.api.Error } {
+    let request = http.ClientRequest.get("${server.url}/System/Info")
+    let info: Info = jugularr.api.fetch_json(server.kind.name(), authorized(server, move request)?)?
     info.version
 }
 
-priv fn authorized(s: jugularr.settings.Settings, move request: http.ClientRequest) -> http.ClientRequest fails { jugularr.api.Error } {
+priv fn authorized(server: jugularr.settings.Server, move request: http.ClientRequest) -> http.ClientRequest fails { jugularr.api.Error } {
     // A quote would end the token early.
-    let token = s.jellyfin_key.expose()
-    if token.contains("\"") { fail .Unauthorized { service: SERVICE.clone(), detail: "" } }
+    let token = server.key.expose()
+    if token.contains("\"") { fail .Unauthorized { service: server.kind.name(), detail: "" } }
     request.with_header("Authorization", "MediaBrowser Token=\"$token\"") catch {
-        _ => fail jugularr.api.Error.Unauthorized { service: SERVICE.clone(), detail: "" }
+        _ => fail jugularr.api.Error.Unauthorized { service: server.kind.name(), detail: "" }
     }
 }
 

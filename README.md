@@ -8,11 +8,11 @@ One app in place of Seerr, Sonarr, Radarr and Prowlarr, written in [Blood](https
 > [!WARNING]
 > Early and unfinished. It has been tested with stand-ins for TMDB and Usenet, not yet with the real ones. See the [plan](docs/plan.md).
 
-Request a movie or show, and jugularr finds a release on NZBGeek, has SABnzbd download it, and files it where Jellyfin finds it.
+Request a movie or show, and jugularr finds a release on NZBGeek, has SABnzbd download it, and files it where Jellyfin, Emby or Plex finds it.
 
 ## Set up
 
-You need SABnzbd, Jellyfin, a TMDB token and an NZBGeek key.
+You need SABnzbd, a TMDB token, an NZBGeek key, and Jellyfin, Emby or Plex. You can use more than one of those at once.
 
 1. In SABnzbd, add a category called `jugularr`. If you reach SABnzbd by a host name, add that name to `host_whitelist` under Config > Special.
 2. Copy `.env.example` to `.env` and fill it in.

@@ -7,16 +7,25 @@ pub struct Settings {
     @config.Config(key: "NZBGEEK_KEY") pub nzbgeek_key: std.Redacted<str>,
     @config.Config(key: "SABNZBD_URL") pub sabnzbd_url: str,
     @config.Config(key: "SABNZBD_KEY") pub sabnzbd_key: std.Redacted<str>,
-    @config.Config(key: "JELLYFIN_URL") pub jellyfin_url: str,
-    @config.Config(key: "JELLYFIN_KEY") pub jellyfin_key: std.Redacted<str>,
     /// Where the web page is, on every address of this machine.
     @config.Config(key: "PORT") pub port: u16 = 7979,
     @config.Config(key: "DATABASE") pub database: str = "jugularr.db",
     @config.Config(key: "MOVIES_DIR") pub movies_dir: str,
     @config.Config(key: "SHOWS_DIR") pub shows_dir: str,
-    /// The library folders as Jellyfin sees them, if that differs from how we do.
+    /// At least one media server, read through `Settings.servers`. Its folders are the library's as it
+    /// sees them, if that differs from how we do.
+    @config.Config(key: "JELLYFIN_URL") pub jellyfin_url: Option<str>,
+    @config.Config(key: "JELLYFIN_KEY") pub jellyfin_key: Option<std.Redacted<str>>,
     @config.Config(key: "JELLYFIN_MOVIES_DIR") pub jellyfin_movies_dir: Option<str>,
     @config.Config(key: "JELLYFIN_SHOWS_DIR") pub jellyfin_shows_dir: Option<str>,
+    @config.Config(key: "EMBY_URL") pub emby_url: Option<str>,
+    @config.Config(key: "EMBY_KEY") pub emby_key: Option<std.Redacted<str>>,
+    @config.Config(key: "EMBY_MOVIES_DIR") pub emby_movies_dir: Option<str>,
+    @config.Config(key: "EMBY_SHOWS_DIR") pub emby_shows_dir: Option<str>,
+    @config.Config(key: "PLEX_URL") pub plex_url: Option<str>,
+    @config.Config(key: "PLEX_TOKEN") pub plex_token: Option<std.Redacted<str>>,
+    @config.Config(key: "PLEX_MOVIES_DIR") pub plex_movies_dir: Option<str>,
+    @config.Config(key: "PLEX_SHOWS_DIR") pub plex_shows_dir: Option<str>,
     /// One folder under its two names: SABnzbd's, and ours.
     @config.Config(key: "SABNZBD_DOWNLOADS_DIR") pub sabnzbd_downloads_dir: Option<str>,
     @config.Config(key: "DOWNLOADS_DIR") pub downloads_dir: Option<str>,
@@ -27,11 +36,34 @@ pub struct Settings {
     @config.Config(key: "SONARR_KEY") pub sonarr_key: Option<std.Redacted<str>>,
 }
 
-pub const KEYS: [str; 18] = [
-    "TMDB_TOKEN", "NZBGEEK_KEY", "SABNZBD_URL", "SABNZBD_KEY", "JELLYFIN_URL", "JELLYFIN_KEY",
-    "PORT", "DATABASE", "MOVIES_DIR", "SHOWS_DIR", "JELLYFIN_MOVIES_DIR", "JELLYFIN_SHOWS_DIR", "SABNZBD_DOWNLOADS_DIR", "DOWNLOADS_DIR",
+pub const KEYS: [str; 26] = [
+    "TMDB_TOKEN", "NZBGEEK_KEY", "SABNZBD_URL", "SABNZBD_KEY",
+    "PORT", "DATABASE", "MOVIES_DIR", "SHOWS_DIR", "SABNZBD_DOWNLOADS_DIR", "DOWNLOADS_DIR",
+    "JELLYFIN_URL", "JELLYFIN_KEY", "JELLYFIN_MOVIES_DIR", "JELLYFIN_SHOWS_DIR",
+    "EMBY_URL", "EMBY_KEY", "EMBY_MOVIES_DIR", "EMBY_SHOWS_DIR",
+    "PLEX_URL", "PLEX_TOKEN", "PLEX_MOVIES_DIR", "PLEX_SHOWS_DIR",
     "RADARR_URL", "RADARR_KEY", "SONARR_URL", "SONARR_KEY",
 ]
+
+/// A media server that is told about new files.
+pub struct Server {
+    pub kind: Server.Kind,
+    pub url: str,
+    pub key: std.Redacted<str>,
+    /// The library folders as it sees them.
+    pub movies_dir: str,
+    pub shows_dir: str,
+}
+
+@derive(Copy, Eq, std.Show)
+pub enum Server.Kind { Jellyfin, Emby, Plex }
+
+pub const SERVER_KINDS: [Server.Kind; 3] = [.Jellyfin, .Emby, .Plex]
+
+/// Its name for people.
+pub fn Server.Kind.name(k: Server.Kind) -> str {
+    match k { .Jellyfin => "Jellyfin", .Emby => "Emby", .Plex => "Plex" }
+}
 
 /// What is wrong with the settings, one line each. Never quotes a value, which might be a key.
 @derive(Eq, Show)
@@ -51,20 +83,23 @@ priv fn decode(move loader: config.Loader) -> Settings fails { Error } {
     need_text(mut problems, "TMDB_TOKEN", settings.tmdb_token.expose())
     need_text(mut problems, "NZBGEEK_KEY", settings.nzbgeek_key.expose())
     need_text(mut problems, "SABNZBD_KEY", settings.sabnzbd_key.expose())
-    need_text(mut problems, "JELLYFIN_KEY", settings.jellyfin_key.expose())
     need_text(mut problems, "DATABASE", settings.database)
     need_text(mut problems, "MOVIES_DIR", settings.movies_dir)
     need_text(mut problems, "SHOWS_DIR", settings.shows_dir)
     if !is_web_address(settings.sabnzbd_url) { problems.push("SABNZBD_URL: must start with http:// or https://") }
-    if !is_web_address(settings.jellyfin_url) { problems.push("JELLYFIN_URL: must start with http:// or https://") }
     if settings.sabnzbd_downloads_dir.is_some() != settings.downloads_dir.is_some() {
         problems.push("SABNZBD_DOWNLOADS_DIR and DOWNLOADS_DIR: set both or neither")
     }
-    need_pair(mut problems, "RADARR", settings.radarr_url, settings.radarr_key)
-    need_pair(mut problems, "SONARR", settings.sonarr_url, settings.sonarr_key)
+    if settings.jellyfin_url.is_none() && settings.emby_url.is_none() && settings.plex_url.is_none() {
+        problems.push("JELLYFIN_URL, EMBY_URL, PLEX_URL: set at least one")
+    }
+    need_pair(mut problems, "JELLYFIN_URL", settings.jellyfin_url, "JELLYFIN_KEY", settings.jellyfin_key)
+    need_pair(mut problems, "EMBY_URL", settings.emby_url, "EMBY_KEY", settings.emby_key)
+    need_pair(mut problems, "PLEX_URL", settings.plex_url, "PLEX_TOKEN", settings.plex_token)
+    need_pair(mut problems, "RADARR_URL", settings.radarr_url, "RADARR_KEY", settings.radarr_key)
+    need_pair(mut problems, "SONARR_URL", settings.sonarr_url, "SONARR_KEY", settings.sonarr_key)
     if !problems.is_empty() { fail Error { problems } }
     settings.sabnzbd_url = without_slash(settings.sabnzbd_url)
-    settings.jellyfin_url = without_slash(settings.jellyfin_url)
     if settings.radarr_url is .Some(url) { settings.radarr_url = .Some(without_slash(url)) }
     if settings.sonarr_url is .Some(url) { settings.sonarr_url = .Some(without_slash(url)) }
     settings
@@ -78,11 +113,29 @@ pub fn Settings.local_path(s: Settings, reported: str) -> str {
     }
 }
 
-/// How Jellyfin names a path in the library.
-pub fn Settings.jellyfin_path(s: Settings, path: str) -> str {
-    let movie = swap_folder(path, s.movies_dir, s.jellyfin_movies_dir ?? s.movies_dir)
+/// The media servers that are set up.
+pub fn Settings.servers(s: Settings) -> Vec<Server> {
+    let all: Vec<Server> = []
+    add_server(mut all, s, .Jellyfin, s.jellyfin_url, s.jellyfin_key, s.jellyfin_movies_dir, s.jellyfin_shows_dir)
+    add_server(mut all, s, .Emby, s.emby_url, s.emby_key, s.emby_movies_dir, s.emby_shows_dir)
+    add_server(mut all, s, .Plex, s.plex_url, s.plex_token, s.plex_movies_dir, s.plex_shows_dir)
+    all
+}
+
+priv fn add_server(mut all: Vec<Server>, s: Settings, kind: Server.Kind, url: Option<str>, key: Option<std.Redacted<str>>, movies: Option<str>, shows: Option<str>) {
+    let .Some(address) = url else { return }
+    let .Some(secret) = key else { return }
+    all.push(Server {
+        kind, url: without_slash(address), key: secret.clone(),
+        movies_dir: (movies ?? s.movies_dir).clone(), shows_dir: (shows ?? s.shows_dir).clone(),
+    })
+}
+
+/// How a media server names a path in the library.
+pub fn Settings.path_on(s: Settings, server: Server, path: str) -> str {
+    let movie = swap_folder(path, s.movies_dir, server.movies_dir)
     if movie != path { return movie }
-    swap_folder(path, s.shows_dir, s.jellyfin_shows_dir ?? s.shows_dir)
+    swap_folder(path, s.shows_dir, server.shows_dir)
 }
 
 /// `path` with the folder `from` at its front replaced by `to`. Unchanged if it isn't in there.
@@ -98,10 +151,10 @@ priv fn need_text(mut problems: Vec<str>, key: str, value: str) {
 }
 
 /// The address and key of a program we can do without.
-priv fn need_pair(mut problems: Vec<str>, name: str, url: Option<str>, key: Option<std.Redacted<str>>) {
-    if url.is_some() != key.is_some() { problems.push("${name}_URL and ${name}_KEY: set both or neither") }
-    if url is .Some(u) && !is_web_address(u) { problems.push("${name}_URL: must start with http:// or https://") }
-    if key is .Some(k) { need_text(mut problems, "${name}_KEY", k.expose()) }
+priv fn need_pair(mut problems: Vec<str>, url_name: str, url: Option<str>, key_name: str, key: Option<std.Redacted<str>>) {
+    if url.is_some() != key.is_some() { problems.push("$url_name and $key_name: set both or neither") }
+    if url is .Some(u) && !is_web_address(u) { problems.push("$url_name: must start with http:// or https://") }
+    if key is .Some(k) { need_text(mut problems, key_name, k.expose()) }
 }
 
 priv fn is_web_address(url: str) -> bool { url.starts_with("http://") || url.starts_with("https://") }

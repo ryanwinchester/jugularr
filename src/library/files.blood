@@ -66,9 +66,10 @@ pub fn episodes_in(video: str, root: str) -> Option<Episodes> {
     .None
 }
 
-/// A free path in the library for a movie: `Wings (1927) [tmdbid-28966]/Wings (1927) [tmdbid-28966].mkv`.
+/// A free path in the library for a movie: `Wings (1927) [tmdbid-28966]/Wings (1927) [tmdbid-28966].mkv`,
+/// or with the tag that Plex reads.
 pub fn movie_path(s: jugularr.settings.Settings, t: jugularr.Title, video: str) -> str needs { std.sys.Fs } fails { Error } {
-    let name = folder_name(t)
+    let name = folder_name(s, s.movies_dir, t)
     free_path(s.movies_dir, std.path.join(name, name), video)?
 }
 
@@ -78,12 +79,12 @@ pub fn movie_path(s: jugularr.settings.Settings, t: jugularr.Title, video: str) 
 pub fn episode_path(s: jugularr.settings.Settings, t: jugularr.Title, e: Episodes, there: Vec<(u64, str)>, video: str) -> str needs { std.sys.Fs } fails { Error } {
     let name = "${label(t)} S${two_digits(e.season)}E${two_digits(e.first)}"
     if e.last > e.first { name.push("-E${two_digits(e.last)}") }
-    let folder = season_folder(s.shows_dir, e.season, there) ?? std.path.join(folder_name(t), "Season ${two_digits(e.season)}")
+    let folder = season_folder(s.shows_dir, e.season, there) ?? std.path.join(folder_name(s, s.shows_dir, t), "Season ${two_digits(e.season)}")
     free_path(s.shows_dir, std.path.join(folder, name), video)?
 }
 
-/// Where a season goes, under `library`, going by the files the show already has. Jellyfin takes a
-/// second folder for a second show.
+/// Where a season goes, under `library`, going by the files the show already has. A media
+/// server takes a second folder for a second show.
 priv fn season_folder(library: str, season: u64, there: Vec<(u64, str)>) -> Option<str> needs { std.sys.Fs } {
     let root = "${std.text.strip_suffix(library, "/") ?? library.clone()}/"
     let show: Option<str> = .None
@@ -111,12 +112,21 @@ priv fn is_season_folder(name: str) -> bool {
     true
 }
 
-priv fn folder_name(t: jugularr.Title) -> str { "${label(t)} [tmdbid-${t.tmdb_id}]" }
+/// The name of a title's folder in `library`, with its TMDB id. Plex reads only `{tmdb-7}`. Jellyfin and
+/// Emby read that too, but they document `[tmdbid-7]`. A folder with the other tag is used if it is
+/// there, so that adding a Plex doesn't split titles in two.
+priv fn folder_name(s: jugularr.settings.Settings, library: str, t: jugularr.Title) -> str needs { std.sys.Fs } {
+    let documented = "${label(t)} [tmdbid-${t.tmdb_id}]"
+    let plex = "${label(t)} {tmdb-${t.tmdb_id}}"
+    let (name, other) = if s.plex_url.is_some() { (plex, documented) } else { (documented, plex) }
+    let there = !(std.sys.Fs.exists(std.path.join(library, name)) ?? false) && (std.sys.Fs.exists(std.path.join(library, other)) ?? false)
+    if there { other } else { name }
+}
 
 priv fn two_digits(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
 
 /// `place` in a library, with the ending of `video`. If that is taken, ` - 2` and so on
-/// follow, which Jellyfin shows as versions of one movie.
+/// follow, which media servers show as versions of one movie.
 priv fn free_path(library: str, place: str, video: str) -> str needs { std.sys.Fs } fails { Error } {
     if !(std.sys.Fs.exists(library) ?? false) { fail .NoLibrary { path: library.clone() } }
     let dot = std.text.rfind(video, ".") ?? video.len()

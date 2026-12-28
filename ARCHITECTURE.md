@@ -31,7 +31,7 @@ waiting for release → wanted → grabbed → downloading → importing → in 
 2. **Search.** Ask NZBGeek for each wanted item, with growing delays between tries to save API calls. Movies are searched by `imdbid`, episodes by `tvdbid`, `season` and `ep`.
 3. **Choose.** Parse the release names, refuse bad matches, and rank the rest.
 4. **Download.** Send the best release to SABnzbd. If it fails, never try that release again and take the next one.
-5. **Import.** Move the file to its place in the library, then tell Jellyfin.
+5. **Import.** Move the file to its place in the library, then tell each media server.
 
 ### Seasons and episodes
 
@@ -79,7 +79,9 @@ Shows/Man with a Camera (1958) [tmdbid-5908]/Season 02/Man with a Camera (1958) 
 Shows/Man with a Camera (1958) [tmdbid-5908]/Season 02/Man with a Camera (1958) S02E09-E10.mkv
 ```
 
-A show that already has files keeps its folder, and a season its own, whatever they are called. Jellyfin would show a second folder as a second show.
+A show that already has files keeps its folder, and a season its own, whatever they are called. A media server would show a second folder as a second show.
+
+With a Plex set up, new folders end in `{tmdb-28966}`, because Plex ignores the other tag. Jellyfin and Emby read both. If a title's folder is there with the other tag, that one is used.
 
 ## Rules the code keeps
 
@@ -97,12 +99,20 @@ A show that already has files keeps its folder, and a season its own, whatever t
 | NZBGeek | Finding releases | URL |
 | SABnzbd | Downloading; `storage` in its history is the finished path | URL |
 | Radarr, Sonarr | Reading what they hold, for `migrate` only | `X-Api-Key` header |
-| Jellyfin | `POST /Library/Media/Updated` after an import, or `/Library/Refresh` if that library is still empty | `Authorization` header |
+| Jellyfin, Emby | `POST /Library/Media/Updated` after an import, or `/Library/Refresh` if that library is still empty | `Authorization` header |
+| Plex | `GET /library/sections/ID/refresh?path=` after an import | `X-Plex-Token` header |
 
 Two SABnzbd settings matter. It needs a `jugularr` category, because it files jobs under the default one without a word when a category is missing. And it answers 403 to host names it doesn't know, so `http://sabnzbd:8080` has to be added to `host_whitelist` under Config > Special.
 
 SABnzbd reports paths as it sees them. When it runs in a container those differ from ours, so the config maps one folder to the other.
 
-Jellyfin answers 204 to news about a folder it doesn't know, and does nothing. It doesn't know the folder of a library that is still empty, hence the full scan for the first film. If it sees the library under other paths, `JELLYFIN_MOVIES_DIR` and `JELLYFIN_SHOWS_DIR` give them. News takes it about a minute to act on.
+Any mix of the media servers can be set up. If one is down, that is shown as trouble and holds nothing up. If one sees the library under other paths, settings such as `PLEX_MOVIES_DIR` give them.
+
+They answer success to news they then ignore, so these rules come from trying them:
+
+- **Folders only.** Plex does nothing for the path of a file.
+- **An empty library.** Jellyfin and Plex ignore news of any folder in it, hence a full scan for the first film. Emby takes the news.
+- **Plex drops a full scan while another is running**, but lets one of a folder wait its turn. So an empty library gets both.
+- Plex acts within seconds, Jellyfin and Emby in one to two minutes.
 
 Keys live in a git-ignored `.env`; `.env.example` lists them.

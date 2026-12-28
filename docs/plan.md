@@ -1,6 +1,6 @@
 # jugularr: plan
 
-One app that replaces Seerr, Sonarr, Radarr and Prowlarr. You search for a movie or show and request it; the app finds a release on NZBGeek, has SABnzbd download it, and files it where Jellyfin will find it. SABnzbd and Jellyfin stay.
+One app that replaces Seerr, Sonarr, Radarr and Prowlarr. You search for a movie or show and request it; the app finds a release on NZBGeek, has SABnzbd download it, and files it where Jellyfin, Emby or Plex will find it. SABnzbd and the media server stay.
 
 How the app is built and works is in [ARCHITECTURE.md](../ARCHITECTURE.md).
 
@@ -25,10 +25,10 @@ Put off on 2026-12-27; development goes on with stand-ins. Until these are done,
 - [x] NZBGeek: paid plan, and `NZBGEEK_KEY` in `.envrc`
 - [ ] TMDB: a free account, then `TMDB_TOKEN`. It is the long "API Read Access Token" under Settings > API, not the short key.
 - [ ] SABnzbd: a category called `jugularr`, then `SABNZBD_URL` and `SABNZBD_KEY`
-- [ ] Jellyfin: `JELLYFIN_URL` and `JELLYFIN_KEY`
+- [ ] A media server: `JELLYFIN_URL` and `JELLYFIN_KEY`, or the same for Emby or Plex
 - [ ] The library folders: `MOVIES_DIR` and `SHOWS_DIR`
 - [ ] `jugularr check` passes
-- [ ] One movie and one show arrive in Jellyfin
+- [ ] One movie and one show arrive in the media server
 - [ ] See how often TMDB numbers episodes differently from release names. The Office, season 4, is a likely case.
 - [ ] See that posters load on the web page
 - [ ] Radarr and Sonarr: `RADARR_URL`, `RADARR_KEY`, `SONARR_URL` and `SONARR_KEY`; then read what `jugularr migrate` prints before running it with `--yes`
@@ -72,6 +72,10 @@ Not in the first version: anime numbering, daily shows, torrents, more than one 
 - `migrate` takes over from one Radarr and one Sonarr, each with one library folder. Files in a second folder count as missing, so their movies are left out and their episodes skipped.
 - Requests still waiting for approval in Seerr aren't taken over.
 - Subtitles that come as separate files aren't imported.
+
+## How the media servers were tested
+
+On 2026-12-27 the app ran against real Jellyfin 12.4.0, Emby 4.9.3 and Plex 1.43.6, with a stand-in for SABnzbd that handed over a test clip. Movies and episodes reached all three, into empty libraries and filled ones. A server that was off and a wrong Emby key held nothing up. That Plex had no account linked, so it took any token; one that is refused has only been tried with a made-up answer.
 
 ## How step 1 was tested
 

@@ -6,11 +6,28 @@ pub fn settings() -> jugularr.settings.Settings {
     jugularr.settings.Settings {
         tmdb_token: std.Redacted.new("tmdb-secret"), nzbgeek_key: std.Redacted.new("geek-secret"),
         sabnzbd_url: "http://sab:8080", sabnzbd_key: std.Redacted.new("sab-secret"),
-        jellyfin_url: "https://jellyfin.local", jellyfin_key: std.Redacted.new("jelly-secret"),
         port: 7979, database: "jugularr.db", movies_dir: "/media/movies", shows_dir: "/media/shows",
-        jellyfin_movies_dir: .None, jellyfin_shows_dir: .None, sabnzbd_downloads_dir: .None, downloads_dir: .None,
+        sabnzbd_downloads_dir: .None, downloads_dir: .None,
+        jellyfin_url: .Some("https://jellyfin.local"), jellyfin_key: .Some(std.Redacted.new("jelly-secret")), jellyfin_movies_dir: .None, jellyfin_shows_dir: .None,
+        emby_url: .None, emby_key: .None, emby_movies_dir: .None, emby_shows_dir: .None,
+        plex_url: .None, plex_token: .None, plex_movies_dir: .None, plex_shows_dir: .None,
         radarr_url: .None, radarr_key: .None, sonarr_url: .None, sonarr_key: .None,
     }
+}
+
+/// The same with all three media servers.
+pub fn settings_with_all() -> jugularr.settings.Settings {
+    jugularr.settings.Settings {
+        emby_url: .Some("http://emby:8096/"), emby_key: .Some(std.Redacted.new("emby-secret")),
+        plex_url: .Some("http://plex:32400"), plex_token: .Some(std.Redacted.new("plex-secret")),
+        plex_movies_dir: .Some("/data/films"), ..settings()
+    }
+}
+
+/// One of those three.
+pub fn server(kind: jugularr.settings.Server.Kind) -> jugularr.settings.Server {
+    let all = settings_with_all().servers()
+    match kind { .Jellyfin => all[0].clone(), .Emby => all[1].clone(), .Plex => all[2].clone() }
 }
 
 /// The error a call ends in, as people see it.

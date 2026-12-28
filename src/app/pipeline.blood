@@ -312,18 +312,18 @@ priv fn bring_in(mut db: bsqlite.Database, s: jugularr.settings.Settings, d: jug
     // Before the download is closed, so that a restart in between announces it again, not never.
     let news: Vec<str> = []
     for file in files {
-        // A season is one piece of news.
-        let place = match title.kind { .Movie => file.1.clone(), .Show => std.path.parent(file.1) ?? file.1.clone() }
+        // Folders, because Plex ignores news of a file, and a season is one piece of news.
+        let place = std.path.parent(file.1) ?? file.1.clone()
         if !news.contains(place) { news.push(place) }
     }
     say("${jugularr.library.label(title)}: ${files.len()} of ${parts.len()} from ${d.name} in the library")
-    for place in news {
-        // Jellyfin also looks for itself now and then, so this isn't worth holding things up for.
-        match try { jugularr.jellyfin.announce(s, s.jellyfin_path(place))? } {
-            .Ok(_) => jugularr.store.clear_trouble(mut db, jugularr.jellyfin.SERVICE)?
+    for server in s.servers() {
+        // They also look for themselves now and then, so this isn't worth holding things up for.
+        match try { for place in news { jugularr.media_server.announce(server, s.path_on(server, place))? } } {
+            .Ok(_) => jugularr.store.clear_trouble(mut db, server.kind.name())?
             .Err(e) => {
                 say("$e")
-                jugularr.store.note_trouble(mut db, jugularr.jellyfin.SERVICE, "$e", now)?
+                jugularr.store.note_trouble(mut db, server.kind.name(), "$e", now)?
             }
         }
     }

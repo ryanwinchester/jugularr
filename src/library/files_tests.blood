@@ -49,6 +49,20 @@ test "an unmounted library is an error, and a taken name is stepped around" {
     }
 }
 
+test "a Plex gets the tag it reads, but a folder that is there keeps its own" {
+    provide { std.sys.MemFs } {
+        let s = jugularr.fixtures.settings_with_all()
+        let plain = jugularr.fixtures.settings()
+        let one = Episodes { season: 1, first: 1, last: 1 }
+        std.sys.Fs.make_dir_all("/media/movies")?
+        std.sys.Fs.make_dir_all("/media/shows/Old (1927) [tmdbid-7]")?
+        std.sys.Fs.make_dir_all("/media/shows/New (1927) {tmdb-7}")?
+        assert movie_path(s, movie("Wings"), "/d/x.mkv")? == "/media/movies/Wings (1927) {tmdb-7}/Wings (1927) {tmdb-7}.mkv"
+        assert episode_path(s, movie("Old"), one, [], "/d/x.mkv")? == "/media/shows/Old (1927) [tmdbid-7]/Season 01/Old (1927) S01E01.mkv"
+        assert episode_path(plain, movie("New"), one, [], "/d/x.mkv")? == "/media/shows/New (1927) {tmdb-7}/Season 01/New (1927) S01E01.mkv"
+    }
+}
+
 test "moving never replaces a file" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("jugularr")?

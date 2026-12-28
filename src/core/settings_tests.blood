@@ -32,8 +32,11 @@ test "every problem is reported at once, without values" {
     assert problems("RADARR_URL=http://radarr\nSONARR_URL=sonarr\nSONARR_KEY=") == [
         "RADARR_URL and RADARR_KEY: set both or neither", "SONARR_URL: must start with http:// or https://", "SONARR_KEY: is empty"
     ]
+    assert problems("PLEX_URL=http://plex:32400\nEMBY_URL=emby\nEMBY_KEY=x") == ["EMBY_URL: must start with http:// or https://", "PLEX_URL and PLEX_TOKEN: set both or neither"]
+    let bare = FULL.replace("JELLYFIN", "NO")
+    assert (try { let _ = decode(config.Loader.new().with_dotenv_str(bare, "a"))?; [] } catch { Error { problems } => problems }) == ["JELLYFIN_URL, EMBY_URL, PLEX_URL: set at least one"]
     let missing = try { let _ = decode(config.Loader.new())?; [] } catch { Error { problems } => problems }
-    assert missing.len() == 8
+    assert missing.len() == 6
 }
 
 test "a missing file leaves the environment to supply everything" {
@@ -55,10 +58,14 @@ test "SABnzbd's paths become ours" {
     assert s.local_path("/downloads2/Wings") == "/downloads2/Wings"
 }
 
-test "our library paths become Jellyfin's" {
-    let s = jugularr.fixtures.settings()
-    assert s.jellyfin_path("/media/movies/Wings/Wings.mkv") == "/media/movies/Wings/Wings.mkv"
-    s.jellyfin_movies_dir = .Some("/films/")
-    assert s.jellyfin_path("/media/movies/Wings/Wings.mkv") == "/films/Wings/Wings.mkv"
-    assert s.jellyfin_path("/media/shows/X/X.mkv") == "/media/shows/X/X.mkv"
+test "each media server that is set up has its own names for our folders" {
+    assert [x.kind for x in jugularr.fixtures.settings().servers()] == [Server.Kind.Jellyfin]
+    let s = jugularr.fixtures.settings_with_all()
+    s.plex_movies_dir = .Some("/films/")
+    let all = s.servers()
+    assert [x.kind for x in all] == [Server.Kind.Jellyfin, .Emby, .Plex]
+    assert all[1].url == "http://emby:8096"
+    assert s.path_on(all[0], "/media/movies/Wings") == "/media/movies/Wings"
+    assert s.path_on(all[2], "/media/movies/Wings") == "/films/Wings"
+    assert s.path_on(all[2], "/media/shows/X/Season 01") == "/media/shows/X/Season 01"
 }

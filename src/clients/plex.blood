@@ -1,0 +1,53 @@
+/// Plex: telling it about new files.
+namespace jugularr.plex
+
+/// Has Plex scan the folder `path`, which has to be the one Plex sees, and not the whole library. For a
+/// file, or a folder outside its libraries, it answers 200 and does nothing.
+pub fn announce(server: jugularr.settings.Server, path: str) needs { http.Client } fails { jugularr.api.Error } {
+    let .Some(library) = library_of(server, path)? else {
+        fail .Refused { service: server.kind.name(), detail: "none of its libraries holds $path" }
+    }
+    let count = "/library/sections/$library/all?X-Plex-Container-Start=0&X-Plex-Container-Size=0"
+    let known: Reply = jugularr.api.fetch_json(server.kind.name(), get(server, count)?)?
+    let url = "/library/sections/$library/refresh"
+    // It does nothing for any folder while the library is still empty, so then all of that is scanned
+    // first. Plex drops that request if it is at it already, perhaps past this folder. The one for the
+    // folder waits its turn.
+    if (known.container.total ?? 0) == 0 { let _ = jugularr.api.fetch(server.kind.name(), get(server, url)?)? }
+    jugularr.api.push_query(mut url, "path", path)
+    let _ = jugularr.api.fetch(server.kind.name(), get(server, url)?)?
+}
+
+/// The id of the library that `path` is in.
+pub fn library_of(server: jugularr.settings.Server, path: str) -> Option<str> needs { http.Client } fails { jugularr.api.Error } {
+    let reply: Reply = jugularr.api.fetch_json(server.kind.name(), get(server, "/library/sections")?)?
+    for library in reply.container.libraries ?? [] {
+        for folder in library.folders ?? [] {
+            if path == folder.path || path.starts_with("${folder.path}/") { return .Some(library.id.clone()) }
+        }
+    }
+    .None
+}
+
+/// Plex's version. It gives that without a token too, so this proves only the address.
+pub fn version(server: jugularr.settings.Server) -> str needs { http.Client } fails { jugularr.api.Error } {
+    let reply: Reply = jugularr.api.fetch_json(server.kind.name(), get(server, "/identity")?)?
+    reply.container.version ?? "unknown"
+}
+
+priv fn get(server: jugularr.settings.Server, path: str) -> http.ClientRequest fails { jugularr.api.Error } {
+    // It can go in the URL as well, but that ends up in logs.
+    http.ClientRequest.get("${server.url}$path").with_header("Accept", "application/json").with_header("X-Plex-Token", server.key.expose()) catch {
+        _ => fail jugularr.api.Error.Unauthorized { service: server.kind.name(), detail: "" }
+    }
+}
+
+@derive(std.Json) priv struct Reply { @std.Json(rename: "MediaContainer") container: Container }
+/// Without any libraries Plex leaves out the list.
+@derive(std.Json) priv struct Container {
+    version: Option<str>,
+    @std.Json(rename: "totalSize") total: Option<u64>,
+    @std.Json(rename: "Directory") libraries: Option<Vec<Library>>,
+}
+@derive(std.Json) priv struct Library { @std.Json(rename: "key") id: str, @std.Json(rename: "Location") folders: Option<Vec<Folder>> }
+@derive(std.Json) priv struct Folder { path: str }

@@ -63,6 +63,11 @@ priv fn seconds(wall: std.time.Timestamp) -> i64 { wall.ns / 1_000_000_000 }
 /// Searches, downloads and imports until the scope it runs in is cancelled. The process may also be
 /// killed at any moment.
 pub fn work(mut db: bsqlite.Database, s: jugularr.settings.Settings) needs { http.Client, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { bsqlite.Error } {
+    // Trouble ends with the next good answer, which one that was taken out of the settings never gives.
+    let servers = s.servers()
+    for kind in jugularr.settings.SERVER_KINDS {
+        if !servers.any({ x => x.kind == kind }) { jugularr.store.clear_trouble(mut db, kind.name())? }
+    }
     let quiet_until: i64 = 0
     while true {
         let wall = std.sys.Clock.wall()

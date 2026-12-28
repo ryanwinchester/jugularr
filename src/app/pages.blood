@@ -79,7 +79,7 @@ priv fn tab(path: str, name: str, n: u64, here: bool) -> html.Html {
 priv fn nothing_yet() -> html.Html {
     html"""
 <section class="first"><div><h1 class="big">Nothing here yet</h1>
-<p class="lead">Search for a movie or show and ask for it. It will turn up in Jellyfin once it has been found and downloaded.</p></div>
+<p class="lead">Search for a movie or show and ask for it. It will turn up in your library once it has been found and downloaded.</p></div>
 <div class="veins"><svg viewBox="0 0 600 350" preserveAspectRatio="none" aria-hidden="true"><path vector-effect="non-scaling-stroke" d="M0 40H90C300 40 300 175 520 175H600M0 130H90C300 130 300 175 520 175M0 220H90C300 220 300 175 520 175M0 310H90C300 310 300 175 520 175"></path></svg>${find("")}</div></section>
 """
 }

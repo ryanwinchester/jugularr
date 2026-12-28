@@ -12,15 +12,18 @@ test "a system without CA certificates says so" {
 test "no client error carries a key" {
     let calls: Vec<str> = []
     provide { http.Client.Stub(.empty()) } {
-        http.ClientStubCtrl.on_error(.Get, .Any, .Transport { detail: "https://x/?apikey=geek-secret sab-secret" })
+        http.ClientStubCtrl.on_error(.Get, .Any, .Transport { detail: "https://x/?apikey=geek-secret sab-secret plex-secret" })
         http.ClientStubCtrl.on_error(.Post, .Any, .InvalidUrl { detail: "jelly-secret" })
         calls.push(jugularr.fixtures.shown(try { let _ = jugularr.tmdb.search(jugularr.fixtures.settings(), "x")? }))
         calls.push(jugularr.fixtures.shown(try { let _ = jugularr.nzbgeek.movie(jugularr.fixtures.settings(), "tt1")? }))
         calls.push(jugularr.fixtures.shown(try { let _ = jugularr.sabnzbd.jobs(jugularr.fixtures.settings())? }))
-        calls.push(jugularr.fixtures.shown(try { jugularr.jellyfin.announce(jugularr.fixtures.settings(), "/x")? }))
+        calls.push(jugularr.fixtures.shown(try { jugularr.media_server.announce(jugularr.fixtures.server(.Jellyfin), "/x")? }))
+        calls.push(jugularr.fixtures.shown(try { jugularr.media_server.announce(jugularr.fixtures.server(.Emby), "/x")? }))
+        calls.push(jugularr.fixtures.shown(try { jugularr.media_server.announce(jugularr.fixtures.server(.Plex), "/x")? }))
     }
     assert calls == [
         "TMDB can't be reached: connection lost", "NZBGeek can't be reached: connection lost"
         "SABnzbd can't be reached: connection lost", "Jellyfin can't be reached: connection lost"
+        "Emby can't be reached: connection lost", "Plex can't be reached: connection lost"
     ]
 }

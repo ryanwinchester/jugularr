@@ -1,0 +1,26 @@
+/// What we need of a media server, whichever it is.
+namespace jugularr.media_server
+
+/// Has it look for what is new in the folder `path`, which has to be the one it sees.
+pub fn announce(server: jugularr.settings.Server, path: str) needs { http.Client } fails { jugularr.api.Error } {
+    match server.kind {
+        .Jellyfin | .Emby => jugularr.jellyfin.announce(server, path)?
+        .Plex => jugularr.plex.announce(server, path)?
+    }
+}
+
+/// Whether one of its libraries holds the folder `path`.
+pub fn holds(server: jugularr.settings.Server, path: str) -> bool needs { http.Client } fails { jugularr.api.Error } {
+    let library = match server.kind {
+        .Jellyfin | .Emby => jugularr.jellyfin.library_of(server, path)?
+        .Plex => jugularr.plex.library_of(server, path)?
+    }
+    library.is_some()
+}
+
+pub fn version(server: jugularr.settings.Server) -> str needs { http.Client } fails { jugularr.api.Error } {
+    match server.kind {
+        .Jellyfin | .Emby => jugularr.jellyfin.version(server)?
+        .Plex => jugularr.plex.version(server)?
+    }
+}

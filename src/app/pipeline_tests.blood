@@ -144,6 +144,29 @@ test "stopped halfway through moving, at each point" {
     }
 }
 
+test "every media server hears of a file, and one that is away holds nothing up" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let db = wanting()?
+        defer bsqlite.Database.close(move db)
+        let s = jugularr.fixtures.settings_with_all()
+        s.emby_url = .None
+        jugularr.store.set_job(mut db, claim(mut db, 1000)?, "job-1")?
+        jugularr.store.note_trouble(mut db, "Plex", "Plex can't be reached: timed out", 900)?
+        put_download()?
+        provide { http.Client.Stub(.empty()) } {
+            sabnzbd("", done("job-1"))
+            http.ClientStubCtrl.on_get("/Library/VirtualFolders", 503, "")
+            http.ClientStubCtrl.on_get("/library/sections", 200, r#"{"MediaContainer": {"Directory": [{"key": "4", "Location": [{"path": "/data/films"}]}]}}"#)
+            http.ClientStubCtrl.on_get("/library/sections/4/all", 200, r#"{"MediaContainer": {"totalSize": 1}}"#)
+            http.ClientStubCtrl.on(.Get, .Target { target: "/library/sections/4/refresh?path=%2Fdata%2Ffilms%2FWings%20%281927%29%20%7Btmdb-28966%7D" }, 200, "")
+            settle(mut db, s, 1010)?
+        }
+        assert jugularr.store.overview(mut db)?[0].items[0].0 is .Have
+        assert std.sys.Fs.read_text("/media/movies/Wings (1927) {tmdb-28966}/Wings (1927) {tmdb-28966}.mkv")? == "the whole film"
+        assert [t.detail.clone() for t in jugularr.store.troubles(mut db)?] == ["Jellyfin can't be reached: HTTP 503"]
+    }
+}
+
 test "a failed release is not picked again" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         let db = wanting()?
